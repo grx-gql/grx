@@ -1,14 +1,19 @@
 package exec
 
 import (
+	"strings"
+
 	"github.com/grx-gql/grx/core"
 	"github.com/grx-gql/grx/schema"
-	"strings"
 )
 
 type variableScope struct {
 	Types       map[string]string
 	Definitions map[string]variableDefinition
+}
+
+func hasNonNullDefault(def variableDefinition) bool {
+	return def.HasDefault && def.DefaultValue != nil
 }
 
 func validateVariablePositions(expected schema.Type, value any, defaultValue any, loc core.Location, variables variableScope) []validationError {
@@ -18,8 +23,7 @@ func validateVariablePositions(expected schema.Type, value any, defaultValue any
 			return nil
 		}
 		allowedType := expected.Name()
-		definition := variables.Definitions[ref.Name]
-		if !strings.HasSuffix(declared, "!") && (defaultValue != nil || definition.HasDefault && definition.DefaultValue != nil) {
+		if !strings.HasSuffix(declared, "!") && (defaultValue != nil || hasNonNullDefault(variables.Definitions[ref.Name])) {
 			allowedType = strings.TrimSuffix(allowedType, "!")
 		}
 		if !variableTypeAllowed(declared, allowedType) {
@@ -47,6 +51,13 @@ func validateVariablePositions(expected schema.Type, value any, defaultValue any
 		var errs []validationError
 		for name, item := range fields {
 			if field := typed.Fields[name]; field != nil {
+				if ref, ok := item.(variableRef); typed.IsOneOf && ok {
+					declared := variables.Types[ref.Name]
+					if declared != "" && !strings.HasSuffix(declared, "!") && !hasNonNullDefault(variables.Definitions[ref.Name]) {
+						errs = append(errs, newValidationError(loc, `Variable "$%s" used for OneOf field "%s.%s" must be non-null.`, ref.Name, typed.Name(), name))
+						continue
+					}
+				}
 				errs = append(errs, validateVariablePositions(field.Type, item, field.DefaultValue, loc, variables)...)
 			}
 		}

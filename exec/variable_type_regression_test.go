@@ -47,6 +47,38 @@ func TestVariableWrapperCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestOneOfSelectedFieldIsNonNull(t *testing.T) {
+	s, err := ParseSDL(`input Choice @oneOf { id: ID, tags: [String] } type Query { find(by: Choice): ID }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query string
+		valid bool
+	}{
+		{`{find(by:{id:null})}`, false},
+		{`query Q($id:ID){find(by:{id:$id})}`, false},
+		{`query Q($id:ID=null){find(by:{id:$id})}`, false},
+		{`query Q($id:ID!){find(by:{id:$id})}`, true},
+		{`query Q($id:ID="ok"){find(by:{id:$id})}`, true},
+		{`query Q($v:String){find(by:{tags:[$v]})}`, true},
+		{`{find(by:null)}`, true},
+	} {
+		bundle, err := parseDocumentBundle(tc.query, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := selectOperation(bundle, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if errs := ValidateDocument(s, bundle, op); (len(errs) == 0) != tc.valid {
+			t.Errorf("%s: errors=%v", tc.query, errs)
+		}
+	}
+}
+
 func TestVariablePositionsRespectLocationDefaultsAndNestedLists(t *testing.T) {
 	s, err := ParseSDL(`input Filter { values:[Int!]! } type Query { value(required:Int! = 1, filter:Filter, list:[Int!]):String }`)
 	if err != nil {
