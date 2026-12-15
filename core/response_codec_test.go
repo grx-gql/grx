@@ -4,9 +4,50 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestResponseDecodeReplacesPreviousMessage(t *testing.T) {
+	var response Response
+	first := []byte(`{"data":null,"errors":[{"message":"first","path":["user"],"locations":[{"line":1,"column":3}],"extensions":{"code":"OLD"}}],"extensions":{"trace":"old"},"hasNext":true}`)
+	if err := json.Unmarshal(first, &response); err != nil {
+		t.Fatal(err)
+	}
+	previous := response
+	second := []byte(`{"data":{"ok":true},"errors":[{"message":"second"}],"extensions":{"id":"new"}}`)
+	if err := json.Unmarshal(second, &response); err != nil {
+		t.Fatal(err)
+	}
+	want := Response{
+		Data:       map[string]any{"ok": true},
+		Errors:     []Error{{Message: "second"}},
+		Extensions: map[string]any{"id": "new"},
+	}
+	if !reflect.DeepEqual(response, want) {
+		t.Errorf("second message = %#v", response)
+	}
+	if previous.Errors[0].Message != "first" || len(previous.Extensions) != 1 {
+		t.Errorf("previous message changed: %#v", previous)
+	}
+	if err := json.Unmarshal([]byte(`{"errors":[{"message":"invalid request"}]}`), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Data != nil || response.DataNull || response.Extensions != nil {
+		t.Fatalf("unexpected fields on request error: %#v", response)
+	}
+}
+
+func TestResponseDecodeErrorPreservesPreviousMessage(t *testing.T) {
+	response := Response{Data: "previous"}
+	if err := json.Unmarshal([]byte(`{"data":null,"extensions":[]}`), &response); err == nil {
+		t.Fatal("expected invalid extensions error")
+	}
+	if response.Data != "previous" || response.DataNull {
+		t.Fatalf("failed decode changed response: %#v", response)
+	}
+}
 
 func TestResponseJSONBranches(t *testing.T) {
 	obj := NewOrderedObject(2)
