@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -78,15 +79,21 @@ func coerceIntOutput(value any) (any, error) {
 	}
 }
 
+var errNonFiniteFloat = errors.New("Float value must be finite")
+
+func coerceFiniteFloat(value float64) (any, error) {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil, errNonFiniteFloat
+	}
+	return value, nil
+}
+
 func coerceFloatOutput(value any) (any, error) {
 	switch typed := value.(type) {
 	case float32:
-		return float64(typed), nil
+		return coerceFiniteFloat(float64(typed))
 	case float64:
-		if math.IsNaN(typed) || math.IsInf(typed, 0) {
-			return nil, fmt.Errorf("Float value must be finite")
-		}
-		return typed, nil
+		return coerceFiniteFloat(typed)
 	case int, int8, int16, int32, int64:
 		return float64(reflect.ValueOf(value).Int()), nil
 	case uint, uint8, uint16, uint32, uint64:

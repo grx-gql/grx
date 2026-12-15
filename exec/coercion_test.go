@@ -121,6 +121,36 @@ func (builtinScalarsQuery) Exact64(context.Context) (float64, error) {
 	return 2.5, nil
 }
 
+func (builtinScalarsQuery) NonFinite() float32 {
+	return float32(math.Inf(1))
+}
+
+func TestNonFiniteFloat32(t *testing.T) {
+	for _, value := range []float32{float32(math.NaN()), float32(math.Inf(-1)), float32(math.Inf(1))} {
+		if _, err := coerceFloatInput(value); err == nil {
+			t.Errorf("accepted Float input %v", value)
+		}
+		if _, err := coerceFloatOutput(value); err == nil {
+			t.Errorf("accepted Float output %v", value)
+		}
+	}
+}
+
+func TestNonFiniteFloatResultPreservesSibling(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: builtinScalarsQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := New(s, nil).Execute(t.Context(), core.Request{Query: `{ nonFinite approx32 }`})
+	if len(response.Errors) != 1 || len(response.Errors[0].Path) != 1 || response.Errors[0].Path[0] != "nonFinite" {
+		t.Fatalf("errors = %#v", response.Errors)
+	}
+	data := responseObject(t, response.Data)
+	if value, ok := data["nonFinite"]; !ok || value != nil || data["approx32"] != 1.25 {
+		t.Fatalf("data = %#v", data)
+	}
+}
+
 func TestExecutorBuiltinScalarsFromTypicalResolverTypes(t *testing.T) {
 	sv, err := schema.Build(schema.Config{Query: builtinScalarsQuery{}})
 	if err != nil {
