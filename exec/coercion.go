@@ -24,13 +24,13 @@ func coerceBuiltInScalar(typeName string, value any) (any, error) {
 	case "Float":
 		return coerceFloatOutput(value)
 	case "Boolean":
-		if typed, ok := value.(bool); ok {
-			return typed, nil
+		if _, ok := value.(bool); ok {
+			return value, nil
 		}
 		return nil, fmt.Errorf("cannot serialize %T as Boolean", value)
 	case "String":
-		if typed, ok := value.(string); ok {
-			return typed, nil
+		if _, ok := value.(string); ok {
+			return value, nil
 		}
 		return nil, fmt.Errorf("cannot serialize %T as String", value)
 	case "ID":
@@ -55,7 +55,7 @@ func coerceIntOutput(value any) (any, error) {
 		if typed < math.MinInt32 || typed > math.MaxInt32 {
 			return nil, fmt.Errorf("integer overflow")
 		}
-		return typed, nil
+		return value, nil
 	case int8:
 		return int(typed), nil
 	case int16:
@@ -97,9 +97,9 @@ func coerceFloatOutput(value any) (any, error) {
 }
 
 func coerceIDOutput(value any) (any, error) {
-	switch typed := value.(type) {
+	switch value.(type) {
 	case string:
-		return typed, nil
+		return value, nil
 	case int, int8, int16, int32, int64:
 		return fmt.Sprint(reflect.ValueOf(value).Int()), nil
 	case uint, uint8, uint16, uint32, uint64:
