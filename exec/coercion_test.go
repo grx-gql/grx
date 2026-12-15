@@ -43,6 +43,30 @@ func TestListInputCoercionFromJSONVariables(t *testing.T) {
 	}
 }
 
+func TestScalarResultsReuseValidatedValues(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"String", "hello"},
+		{"ID", "user_123"},
+		{"Int", 123456},
+		{"Boolean", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			allocations := testing.AllocsPerRun(100, func() {
+				got, err := coerceBuiltInScalar(tc.name, tc.value)
+				if err != nil || got != tc.value {
+					t.Fatalf("got %v, %v", got, err)
+				}
+			})
+			if allocations != 0 {
+				t.Fatalf("reusing a valid %s allocated %v times", tc.name, allocations)
+			}
+		})
+	}
+}
+
 type scalarCoercionQuery struct{}
 
 func (scalarCoercionQuery) Count(ctx context.Context) (int, error) {
