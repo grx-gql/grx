@@ -322,6 +322,8 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 	out := make(chan core.Response)
 	go func() {
 		defer close(out)
+		path := []any{outKey}
+		nonNull := !isNullableGraphQLType(field.Type)
 		ctxDone := reflect.ValueOf(ctx.Done())
 		cases := []reflect.SelectCase{
 			{Dir: reflect.SelectRecv, Chan: ctxDone},
@@ -339,15 +341,17 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 			var data any
 			var fieldErrors []core.Error
 			if len(e.loaders) > 0 {
-				data, fieldErrors = e.completeLoaderEvent(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, []any{outKey})
+				data, fieldErrors = e.completeLoaderEvent(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, path)
 			} else {
-				data, fieldErrors = e.completeValue(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, []any{outKey})
+				data, fieldErrors = e.completeValue(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, path)
 			}
-			payload := core.NewOrderedObject(1)
-			payload.Set(outKey, data)
-			res := core.Response{Data: payload}
-			if len(fieldErrors) > 0 {
-				res.Errors = fieldErrors
+			res := core.Response{Errors: completionErrorLocations(fieldErrors, rootField.Location)}
+			if data == nil && nonNull {
+				res.DataNull = true
+			} else {
+				payload := core.NewOrderedObject(1)
+				payload.Set(outKey, data)
+				res.Data = payload
 			}
 			res = e.sendResponse(ctx, res)
 
