@@ -513,6 +513,21 @@ func TestComplexSDLParsingBranches(t *testing.T) {
 	}
 }
 
+func TestParseSDLRejectsInvalidDefaults(t *testing.T) {
+	for _, doc := range []string{
+		`type Query { f(n: Int = "oops"): Int }`,
+		`directive @page(n: Int! = null) on FIELD`,
+		`input Filter { n: [Int!] = [1, null] }`,
+		`type Query { f(n: Filter = {size: false}): Int } input Filter { size: Float }`,
+		`enum Unit { KG } input Filter { n: Unit = "KG" }`,
+		`type Query { f(n: String = KG): String }`,
+	} {
+		if _, err := ParseSDL(doc); err == nil || !strings.Contains(err.Error(), "default") {
+			t.Errorf("ParseSDL(%q) expected invalid default, got %v", doc, err)
+		}
+	}
+}
+
 func TestParseSDLInputDefaultsRoundTripDefaults(t *testing.T) {
 	s, err := ParseSDL(`
 		enum Unit { KG }
