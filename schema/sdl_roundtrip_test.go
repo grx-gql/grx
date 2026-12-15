@@ -2,9 +2,11 @@ package schema_test
 
 import (
 	"context"
+	"strings"
+	"testing"
+
 	"github.com/grx-gql/grx/exec"
 	"github.com/grx-gql/grx/schema"
-	"testing"
 )
 
 type roadmapQuery struct{}
@@ -18,5 +20,60 @@ func TestRoadmapAuditBuiltSchemaSDLParses(t *testing.T) {
 	}
 	if _, err := exec.ParseSDL(schema.PrintSDL(s)); err != nil {
 		t.Fatalf("printer output from built schema cannot be parsed: %v", err)
+	}
+}
+
+func TestPrintSDLInputFieldLiterals(t *testing.T) {
+	s, err := exec.ParseSDL(`
+		enum Color { RED BLUE }
+		input Palette { colors: [Color] }
+		input Options {
+			color: Color! = RED
+			label: String = "RED"
+			colors: [Color] = [RED, null, BLUE]
+			palette: Palette = {colors: [BLUE]}
+			single: [Color!] = BLUE
+		}
+		type Query { paint(options: Options): String }
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed := schema.PrintSDL(s)
+	for _, want := range []string{
+		"color: Color! = RED", `label: String = "RED"`,
+		"colors: [Color] = [RED, null, BLUE]", "palette: Palette = {colors: [BLUE]}",
+		"single: [Color!] = BLUE",
+	} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("missing %q in SDL:\n%s", want, printed)
+		}
+	}
+	restored, err := exec.ParseSDL(printed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if schema.PrintSDL(restored) != printed {
+		t.Fatal("input defaults changed after round trip")
+	}
+}
+
+type shade int
+type paletteInput struct {
+	Color shade `gql:"color,default=RED"`
+}
+type paletteQuery struct{}
+
+func (paletteQuery) Color(args struct{ Input paletteInput }) shade { return args.Input.Color }
+
+func TestPrintSDLRegisteredEnumDefault(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: paletteQuery{}, Enums: []schema.EnumConfig{{
+		Type: shade(0), Name: "Color", Values: []schema.EnumValueConfig{{Name: "RED", Value: shade(1)}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if printed := schema.PrintSDL(s); !strings.Contains(printed, "color: Color = RED") {
+		t.Fatalf("expected registered enum name in SDL:\n%s", printed)
 	}
 }

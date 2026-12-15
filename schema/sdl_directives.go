@@ -92,16 +92,30 @@ func hasAppliedDirective(directives []AppliedDirective, name string) bool {
 }
 
 func formatDirectiveValue(value any, typ Type) string {
+	literal, ok := formatSDLLiteral(value, typ)
+	if !ok {
+		panic(fmt.Sprintf("cannot print SDL directive value of type %T", value))
+	}
+	return literal
+}
+
+func formatSDLLiteral(value any, typ Type) (string, bool) {
 	if value == nil {
-		return "null"
+		return "null", true
 	}
-	if nonNull, ok := typ.(*NonNull); ok {
-		return formatDirectiveValue(value, nonNull.OfType)
-	}
-	if _, ok := typ.(*Enum); ok {
-		if name, ok := value.(string); ok {
-			return name
+	switch t := typ.(type) {
+	case *NonNull:
+		return formatSDLLiteral(value, t.OfType)
+	case *List:
+		if _, list := value.([]any); !list {
+			return formatSDLLiteral(value, t.OfType)
 		}
+	case *Enum:
+		if name, ok := value.(string); ok {
+			return name, true
+		}
+		name, ok := t.nameByValue[enumValueKey(value)]
+		return name, ok
 	}
 	switch value := value.(type) {
 	case []any:
@@ -111,9 +125,13 @@ func formatDirectiveValue(value any, typ Type) string {
 		}
 		parts := make([]string, len(value))
 		for i, item := range value {
-			parts[i] = formatDirectiveValue(item, itemType)
+			part, ok := formatSDLLiteral(item, itemType)
+			if !ok {
+				return "", false
+			}
+			parts[i] = part
 		}
-		return "[" + strings.Join(parts, ", ") + "]"
+		return "[" + strings.Join(parts, ", ") + "]", true
 	case map[string]any:
 		names := make([]string, 0, len(value))
 		for name := range value {
@@ -126,13 +144,14 @@ func formatDirectiveValue(value any, typ Type) string {
 			if input, ok := typ.(*InputObject); ok && input.Fields[name] != nil {
 				fieldType = input.Fields[name].Type
 			}
-			parts[i] = name + ": " + formatDirectiveValue(value[name], fieldType)
+			part, ok := formatSDLLiteral(value[name], fieldType)
+			if !ok {
+				return "", false
+			}
+			parts[i] = name + ": " + part
 		}
-		return "{" + strings.Join(parts, ", ") + "}"
+		return "{" + strings.Join(parts, ", ") + "}", true
 	default:
-		if literal, ok := formatSDLDefault(value); ok {
-			return literal
-		}
-		panic(fmt.Sprintf("cannot print SDL directive value of type %T", value))
+		return formatSDLDefault(value)
 	}
 }
