@@ -8,6 +8,45 @@ import (
 	"github.com/grx-gql/grx/schema"
 )
 
+type streamListResult struct {
+	Required *[]int `gql:"required,nonNull"`
+	Optional *[]int
+	Empty    []int `gql:"empty,nonNull"`
+}
+
+type streamListQuery struct{}
+
+func (streamListQuery) Lists() streamListResult {
+	return streamListResult{}
+}
+
+func TestStreamListNullability(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: streamListQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil)
+	req := core.Request{Query: `{ lists { required @stream } }`}
+	initial, patches := e.ExecuteIncremental(t.Context(), req)
+	if len(initial.Errors) != 1 || responseObject(t, initial.Data)["lists"] != nil || len(patches) != 0 {
+		t.Fatalf("required list: initial = %#v, patches = %v", initial, patches)
+	}
+	path := initial.Errors[0].Path
+	if len(path) != 2 || path[0] != "lists" || path[1] != "required" {
+		t.Fatalf("error path = %v", path)
+	}
+	req.Query = `{ lists { optional @stream empty @stream } }`
+	initial, patches = e.ExecuteIncremental(t.Context(), req)
+	if len(initial.Errors) != 0 || len(patches) != 0 {
+		t.Fatalf("optional list: initial = %#v, patches = %v", initial, patches)
+	}
+	lists := responseObject(t, responseObject(t, initial.Data)["lists"])
+	empty, ok := lists["empty"].([]any)
+	if optional, exists := lists["optional"]; !exists || optional != nil || !ok || empty == nil || len(empty) != 0 {
+		t.Fatalf("lists = %#v", lists)
+	}
+}
+
 func TestIncrementalDirectiveDetectionBranches(t *testing.T) {
 	fragments := map[string]*fragmentDef{
 		"A": {Name: "A", Selections: []selection{{FragmentSpread: "B"}}},
