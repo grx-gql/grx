@@ -213,17 +213,25 @@ func TestWebSocketTransportServerPingAndHelpers(t *testing.T) {
 	conn := dialHandshake(t, server.URL, Subprotocol)
 	defer conn.Close()
 	writeMaskedFrame(t, conn, OpcodeText, []byte(`{"type":"connection_init"}`))
-	_, _, _, err := readFrame(t, conn) // ack
-	if err != nil {
-		t.Fatalf("read ack: %v", err)
-	}
-	_, payload, _, err := readFrame(t, conn)
-	if err != nil {
-		t.Fatalf("read ping: %v", err)
-	}
-	var msg message
-	if err := json.Unmarshal(payload, &msg); err != nil || msg.Type != "ping" {
-		t.Fatalf("server ping = %#v err=%v payload=%s", msg, err, payload)
+	// The ping ticker starts before connection_init is processed.
+	deadline := time.Now().Add(3 * time.Second)
+	for _, want := range []string{"connection_ack", "ping"} {
+		for {
+			op, payload, _, err := readFrame(t, conn)
+			if err != nil {
+				t.Fatalf("read %s: %v", want, err)
+			}
+			var msg message
+			if err := json.Unmarshal(payload, &msg); err != nil || op != OpcodeText {
+				t.Fatalf("expected text message, got opcode=%d payload=%s err=%v", op, payload, err)
+			}
+			if msg.Type == want {
+				break
+			}
+			if msg.Type != "ping" || time.Now().After(deadline) {
+				t.Fatalf("expected %s, got %s", want, payload)
+			}
+		}
 	}
 
 	if IsUpgrade(httptest.NewRequest(http.MethodGet, "/", nil)) {
