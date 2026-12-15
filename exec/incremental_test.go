@@ -25,6 +25,39 @@ func TestIncrementalDirectiveDetectionBranches(t *testing.T) {
 	}
 }
 
+func TestIncrementalDetectionHonorsSkipAndInclude(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: incrementalQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil, WithDocumentCache(4))
+	const conditional = `query Q($show: Boolean! = false) {
+		...Friends @include(if:$show)
+	}
+	fragment Friends on Query { friends @stream { id } }`
+	for _, tc := range []struct {
+		query     string
+		variables map[string]any
+		active    bool
+	}{
+		{`{ friends @stream @skip(if:true) { id } }`, nil, false},
+		{`{ ... on Query @include(if:false) @defer { user { id } } }`, nil, false},
+		{`{ user @skip(if:true) { ... @defer { id } } }`, nil, false},
+		{conditional, nil, false},
+		{conditional, map[string]any{"show": true}, true},
+		{`{ ...F @skip(if:true) ...F } fragment F on Query { friends @stream { id } }`, nil, true},
+	} {
+		req := core.Request{Query: tc.query, Variables: tc.variables}
+		initial, patches := e.ExecuteIncremental(t.Context(), req)
+		if len(initial.Errors) != 0 || (len(patches) > 0) != tc.active {
+			t.Fatalf("query %s: errors = %v, patches = %d", tc.query, initial.Errors, len(patches))
+		}
+		if got := e.HasIncrementalDirectives(req); got != tc.active {
+			t.Errorf("query %s: incremental = %t, want %t", tc.query, got, tc.active)
+		}
+	}
+}
+
 func TestHasIncrementalDirectiveFalseOnMalformedOrMissingOps(t *testing.T) {
 	s, err := schema.Build(schema.Config{Query: testQuery{}})
 	if err != nil {

@@ -25,12 +25,19 @@ func (e *Executor) HasIncrementalDirectives(req core.Request) bool {
 }
 
 func selectionsUseIncremental(selections []selection, fragments map[string]*fragmentDef, seen map[string]bool) bool {
-	for _, s := range selections {
-		if active, _ := deferDirective(s.Directives); active {
-			return true
-		}
-		if active, _, _ := streamDirective(s.Directives); active {
-			return true
+	for i := range selections {
+		s := &selections[i]
+		if len(s.Directives) != 0 {
+			skip, include, err := evalSkipInclude(s.Directives)
+			if err != nil || skip || !include {
+				continue
+			}
+			if active, _ := deferDirective(s.Directives); active {
+				return true
+			}
+			if active, _, _ := streamDirective(s.Directives); active {
+				return true
+			}
 		}
 		if s.isFragmentSpread() {
 			if seen[s.FragmentSpread] {
@@ -44,7 +51,7 @@ func selectionsUseIncremental(selections []selection, fragments map[string]*frag
 			}
 			continue
 		}
-		if selectionsUseIncremental(s.Selections, fragments, seen) {
+		if len(s.Selections) != 0 && selectionsUseIncremental(s.Selections, fragments, seen) {
 			return true
 		}
 	}
