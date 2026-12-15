@@ -652,11 +652,19 @@ func validateInputObjectValue(io *schema.InputObject, value any, loc core.Locati
 func validateScalarLiteral(typeName string, value any, loc core.Location) []validationError {
 	switch typeName {
 	case "Int":
-		switch value.(type) {
-		case int, int64:
-			return nil
+		var n int64
+		switch v := value.(type) {
+		case int:
+			n = int64(v)
+		case int64:
+			n = v
+		default:
+			return []validationError{newValidationError(loc, `Int cannot represent non-integer value: %v.`, value)}
 		}
-		return []validationError{newValidationError(loc, `Int cannot represent non-integer value: %v.`, value)}
+		if !inGraphQLIntRange(n) {
+			return []validationError{newValidationError(loc, `Int cannot represent non 32-bit signed integer value: %d.`, n)}
+		}
+		return nil
 	case "Float":
 		switch value.(type) {
 		case int, int64, float64:

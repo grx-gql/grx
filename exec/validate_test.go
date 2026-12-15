@@ -471,6 +471,26 @@ func TestValidationScalarLiteralTypes(t *testing.T) {
 	}
 }
 
+func TestIntLiteralRange(t *testing.T) {
+	e := newValExecutor(t)
+	for _, value := range []string{"2147483648", "-2147483649"} {
+		for _, query := range []string{
+			`{ search(term: "x", count: ` + value + `) }`,
+			`query Q($n: Int = ` + value + `) { search(term: "x", count: $n) }`,
+		} {
+			response := e.Execute(t.Context(), core.Request{Query: query, Variables: map[string]any{"n": 1}})
+			if len(response.Errors) != 1 || response.Errors[0].Extensions["code"] != "GRAPHQL_VALIDATION_FAILED" {
+				t.Errorf("expected validation failure for %s, got %+v", query, response)
+			}
+		}
+	}
+	for _, value := range []string{"2147483647", "-2147483648"} {
+		if errs := valErrors(t, e, `{ search(term: "x", count: `+value+`) }`); len(errs) != 0 {
+			t.Errorf("valid Int %s: %v", value, errs)
+		}
+	}
+}
+
 func TestValidationScalarLiteralAccepts(t *testing.T) {
 	e := newValExecutor(t)
 	// Valid literals must not produce validation errors.
