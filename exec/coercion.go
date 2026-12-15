@@ -27,10 +27,16 @@ func coerceBuiltInScalar(typeName string, value any) (any, error) {
 		if typed, ok := value.(bool); ok {
 			return typed, nil
 		}
+		if raw.Kind() == reflect.Bool {
+			return raw.Bool(), nil
+		}
 		return nil, fmt.Errorf("cannot serialize %T as Boolean", value)
 	case "String":
 		if typed, ok := value.(string); ok {
 			return typed, nil
+		}
+		if raw.Kind() == reflect.String {
+			return raw.String(), nil
 		}
 		return nil, fmt.Errorf("cannot serialize %T as String", value)
 	case "ID":
@@ -49,6 +55,13 @@ func coerceBuiltInScalarOutput(value any) (any, error) {
 	}
 }
 
+func coerceInt64Output(value int64) (any, error) {
+	if value < math.MinInt32 || value > math.MaxInt32 {
+		return nil, fmt.Errorf("integer overflow")
+	}
+	return int(value), nil
+}
+
 func coerceIntOutput(value any) (any, error) {
 	switch typed := value.(type) {
 	case int:
@@ -63,10 +76,7 @@ func coerceIntOutput(value any) (any, error) {
 	case int32:
 		return int(typed), nil
 	case int64:
-		if typed < math.MinInt32 || typed > math.MaxInt32 {
-			return nil, fmt.Errorf("integer overflow")
-		}
-		return int(typed), nil
+		return coerceInt64Output(typed)
 	case uint, uint8, uint16, uint32, uint64:
 		raw := reflect.ValueOf(value).Uint()
 		if raw > uint64(math.MaxInt32) {
@@ -74,6 +84,9 @@ func coerceIntOutput(value any) (any, error) {
 		}
 		return int(raw), nil
 	default:
+		if raw := reflect.ValueOf(value); raw.CanInt() {
+			return coerceInt64Output(raw.Int())
+		}
 		return nil, fmt.Errorf("cannot serialize %T as Int", value)
 	}
 }
@@ -92,6 +105,9 @@ func coerceFloatOutput(value any) (any, error) {
 	case uint, uint8, uint16, uint32, uint64:
 		return float64(reflect.ValueOf(value).Uint()), nil
 	default:
+		if raw := reflect.ValueOf(value); raw.CanFloat() {
+			return coerceFloatOutput(raw.Float())
+		}
 		return nil, fmt.Errorf("cannot serialize %T as Float", value)
 	}
 }
