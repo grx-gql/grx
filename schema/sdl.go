@@ -46,7 +46,8 @@ func PrintSDL(s *Schema) string {
 			sort.Slice(ev, func(i, j int) bool { return ev[i].Name < ev[j].Name })
 			for _, v := range ev {
 				if v.Description != "" {
-					fmt.Fprintf(&b, "  \"\"\"%s\"\"\"\n", v.Description)
+					b.WriteString("  ")
+					writeDescription(&b, v.Description)
 				}
 				fmt.Fprintf(&b, "  %s", v.Name)
 				if v.IsDeprecated && !hasAppliedDirective(v.Directives, "deprecated") {
@@ -136,11 +137,15 @@ func writeDescription(b *strings.Builder, desc string) {
 	if desc == "" {
 		return
 	}
-	if !strings.Contains(desc, "\n") {
-		fmt.Fprintf(b, "\"\"\"%s\"\"\"\n", desc)
-	} else {
-		fmt.Fprintf(b, "\"\"\"\n%s\n\"\"\"\n", desc)
+	// Block strings normalize indentation and can collide with closing quotes.
+	if strings.ContainsAny(desc, "\r\n\"\\") || strings.TrimSpace(desc) == "" {
+		b.WriteString(formatDirectiveValue(desc, nil))
+		b.WriteByte('\n')
+		return
 	}
+	b.WriteString(`"""`)
+	b.WriteString(desc)
+	b.WriteString("\"\"\"\n")
 }
 
 func writeInterfaceFields(b *strings.Builder, iface *Interface, definitions map[string]*DirectiveDefinition) {
@@ -185,7 +190,8 @@ func sortedFieldKeys(fields map[string]*Field) []string {
 func formatField(f *Field, input bool, definitions map[string]*DirectiveDefinition) string {
 	var sb strings.Builder
 	if f.Description != "" {
-		fmt.Fprintf(&sb, "  \"\"\"%s\"\"\"\n  ", f.Description)
+		writeDescription(&sb, f.Description)
+		sb.WriteString("  ")
 	}
 	sb.WriteString(f.Name)
 	if !input && len(f.Args) > 0 {
