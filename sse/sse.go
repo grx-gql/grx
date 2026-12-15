@@ -1,8 +1,10 @@
 package sse
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -91,8 +93,7 @@ func (t *Transport) Serve(w http.ResponseWriter, r *http.Request, executor core.
 		return
 	}
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
@@ -103,32 +104,41 @@ func (t *Transport) Serve(w http.ResponseWriter, r *http.Request, executor core.
 	header.Set("Connection", "keep-alive")
 	header.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	controller := http.NewResponseController(w)
+	if err := controller.Flush(); err != nil {
+		return
+	}
 
-	stream, err := executor.Subscribe(r.Context(), core.Request{
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stream, err := executor.Subscribe(ctx, core.Request{
 		Query:         body.Query,
 		OperationName: body.OperationName,
 		Variables:     body.Variables,
 	})
 	if err != nil {
-		writeEvent(w, "next", core.Response{Errors: []core.Error{{Message: err.Error()}}})
+		if err := writeEvent(w, "next", core.Response{Errors: []core.Error{{Message: err.Error()}}}); err != nil {
+			return
+		}
 		writeComplete(w)
-		flusher.Flush()
 		return
 	}
 
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case res, open := <-stream:
 			if !open {
 				writeComplete(w)
-				flusher.Flush()
 				return
 			}
-			writeEvent(w, "next", res)
-			flusher.Flush()
+			if err := writeEvent(w, "next", res); err != nil {
+				return
+			}
+			if err := controller.Flush(); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -190,21 +200,41 @@ func validateVariableBytes(variables map[string]any, max int64) error {
 	return nil
 }
 
-func writeEvent(w http.ResponseWriter, event string, payload any) {
+func writeEvent(w http.ResponseWriter, event string, payload any) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		fmt.Fprintf(w, "event: next\ndata: %s\n\n", `{"errors":[{"message":"failed to encode payload"}]}`)
-		return
+		event = "next"
+		encoded = []byte(`{"errors":[{"message":"failed to encode payload"}]}`)
 	}
+	// json.Marshal emits compact JSON with embedded newlines escaped.
+	frame := make([]byte, 0, len("event: \ndata: \n\n")+len(event)+len(encoded))
 	if event != "" {
-		fmt.Fprintf(w, "event: %s\n", event)
+		frame = append(frame, "event: "...)
+		frame = append(frame, event...)
+		frame = append(frame, '\n')
 	}
-	for _, line := range strings.Split(string(encoded), "\n") {
-		fmt.Fprintf(w, "data: %s\n", line)
+	frame = append(frame, "data: "...)
+	frame = append(frame, encoded...)
+	frame = append(frame, '\n', '\n')
+	return writeFrame(w, frame)
+}
+
+func writeFrame(w http.ResponseWriter, frame []byte) error {
+	n, err := w.Write(frame)
+	if err != nil {
+		return err
 	}
-	fmt.Fprint(w, "\n")
+	if n != len(frame) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 func writeComplete(w http.ResponseWriter) {
-	fmt.Fprint(w, "event: complete\ndata: \n\n")
+	if err := writeFrame(w, []byte("event: complete\ndata: \n\n")); err != nil {
+		return
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		return
+	}
 }

@@ -338,6 +338,62 @@ func TestServeReturns500WhenStreamingUnsupported(t *testing.T) {
 	}
 }
 
+type failingStreamWriter struct {
+	*httptest.ResponseRecorder
+	writeErr        error
+	failFlush       int
+	writes, flushes int
+}
+
+func (w *failingStreamWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.failFlush != 0 {
+		return w.ResponseRecorder.Write(p)
+	}
+	return len(p) - 1, w.writeErr
+}
+
+func (w *failingStreamWriter) FlushError() error {
+	w.flushes++
+	if w.flushes == w.failFlush {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func TestServeStopsAfterStreamFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                               string
+		writeErr                           error
+		failFlush, wantWrites, wantFlushes int
+	}{
+		{"write failure", io.ErrClosedPipe, 0, 1, 1},
+		{"short write", nil, 0, 1, 1},
+		{"header flush", nil, 1, 0, 1},
+		{"event flush", nil, 2, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &failingStreamWriter{ResponseRecorder: httptest.NewRecorder(), writeErr: tc.writeErr, failFlush: tc.failFlush}
+			executor := &signalHoldExecutor{out: make(chan core.Response, 2), started: make(chan struct{})}
+			executor.out <- core.Response{Data: "first"}
+			executor.out <- core.Response{Data: "second"}
+			close(executor.out)
+			req := sseRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query":"subscription { x }"}`))
+			New().Serve(w, req, executor)
+			if w.writes != tc.wantWrites || w.flushes != tc.wantFlushes || len(executor.out) != 2-tc.wantWrites {
+				t.Fatalf("writes=%d flushes=%d remaining=%d", w.writes, w.flushes, len(executor.out))
+			}
+			if tc.failFlush == 1 {
+				if executor.ctx != nil {
+					t.Fatal("subscribed after the initial flush failed")
+				}
+			} else if executor.ctx.Err() != context.Canceled {
+				t.Fatal("subscription context still active after disconnect")
+			}
+		})
+	}
+}
+
 type nonFlusherResponseWriter struct {
 	header http.Header
 	status int
@@ -381,6 +437,7 @@ func TestServeEnforcesMaxActiveSubscriptions(t *testing.T) {
 }
 
 type signalHoldExecutor struct {
+	ctx     context.Context
 	out     chan core.Response
 	started chan struct{}
 }
@@ -393,7 +450,8 @@ func (signalHoldExecutor) OperationKind(core.Request) (core.OperationKind, error
 	return core.OperationSubscription, nil
 }
 
-func (e *signalHoldExecutor) Subscribe(context.Context, core.Request) (<-chan core.Response, error) {
+func (e *signalHoldExecutor) Subscribe(ctx context.Context, _ core.Request) (<-chan core.Response, error) {
+	e.ctx = ctx
 	close(e.started)
 	return e.out, nil
 }
@@ -454,6 +512,16 @@ func TestLimitHelpersAndVariableBytesBranches(t *testing.T) {
 	}
 	if err := validateVariableBytes(map[string]any{"x": "ok"}, 0); err != nil {
 		t.Fatalf("disabled variable byte limit: %v", err)
+	}
+}
+
+func TestWriteEventKeepsEscapedNewlinesInOneFrame(t *testing.T) {
+	rec := httptest.NewRecorder()
+	if err := writeEvent(rec, "next", "first\r\nsecond"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.Body.String(); got != "event: next\ndata: \"first\\r\\nsecond\"\n\n" {
+		t.Fatalf("unexpected frame %q", got)
 	}
 }
 
