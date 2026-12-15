@@ -547,16 +547,21 @@ func (b *Builder) setValue(target reflect.Value, raw any) error {
 		if !ok {
 			return fmt.Errorf("cannot assign %T to %s", raw, target.Type().String())
 		}
-		elemType := target.Type().Elem()
-		slice := reflect.MakeSlice(target.Type(), len(list), len(list))
+		var items reflect.Value
+		if target.Kind() == reflect.Slice {
+			items = reflect.MakeSlice(target.Type(), len(list), len(list))
+		} else {
+			if len(list) != target.Len() {
+				return fmt.Errorf("expected %d items for %s, got %d", target.Len(), target.Type(), len(list))
+			}
+			items = reflect.New(target.Type()).Elem()
+		}
 		for index, item := range list {
-			elem := reflect.New(elemType).Elem()
-			if err := b.setValue(elem, item); err != nil {
+			if err := b.setValue(items.Index(index), item); err != nil {
 				return err
 			}
-			slice.Index(index).Set(elem)
 		}
-		target.Set(slice)
+		target.Set(items)
 		return nil
 	}
 
