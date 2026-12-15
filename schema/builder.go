@@ -234,8 +234,8 @@ func (b *Builder) registerEnums(configs []EnumConfig) error {
 		enumType := &Enum{
 			TypeName:    config.Name,
 			Values:      make([]EnumValue, 0, len(config.Values)),
-			valueByName: map[string]any{},
-			nameByValue: map[string]string{},
+			valueByName: make(map[string]any, len(config.Values)),
+			nameByValue: make(map[any]string, len(config.Values)),
 		}
 		for _, value := range config.Values {
 			enumType.Values = append(enumType.Values, EnumValue{Name: value.Name})
