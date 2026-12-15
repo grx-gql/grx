@@ -10,6 +10,9 @@ import (
 )
 
 func TestIntrospectionLiteralFormattingBranches(t *testing.T) {
+	type pageLimit int16
+	type rate float32
+	type weight float64
 	stringType := &schema.Scalar{TypeName: "String"}
 	intType := &schema.Scalar{TypeName: "Int"}
 	floatType := &schema.Scalar{TypeName: "Float"}
@@ -28,6 +31,10 @@ func TestIntrospectionLiteralFormattingBranches(t *testing.T) {
 	}{
 		{stringType, "Ada", `"Ada"`},
 		{intType, int64(3), "3"},
+		{intType, pageLimit(25), "25"},
+		{floatType, pageLimit(25), "25"},
+		{floatType, rate(0.1), "0.1"},
+		{floatType, weight(1.125), "1.125"},
 		{floatType, float32(1.5), "1.5"},
 		{floatType, int16(2), "2"},
 		{boolType, true, "true"},
@@ -49,6 +56,7 @@ func TestIntrospectionLiteralFormattingBranches(t *testing.T) {
 		value any
 	}{
 		{stringType, 1},
+		{intType, rate(1.5)},
 		{floatType, "x"},
 		{idType, struct{}{}},
 		{&schema.List{OfType: intType}, "x"},

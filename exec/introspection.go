@@ -69,7 +69,7 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 	case "Int":
 		raw, ok := signedInteger(value)
 		if !ok {
-			return "", false
+			return formatSignedLiteral(reflect.ValueOf(value))
 		}
 		return strconv.FormatInt(raw, 10), true
 	case "Float":
@@ -78,10 +78,12 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 			return strconv.FormatFloat(float64(raw), 'f', -1, 32), true
 		case float64:
 			return strconv.FormatFloat(raw, 'f', -1, 64), true
-		case int, int8, int16, int32, int64:
-			return strconv.FormatInt(reflect.ValueOf(value).Int(), 10), true
 		default:
-			return "", false
+			number := reflect.ValueOf(value)
+			if number.CanFloat() {
+				return strconv.FormatFloat(number.Float(), 'f', -1, number.Type().Bits()), true
+			}
+			return formatSignedLiteral(number)
 		}
 	case "ID":
 		switch raw := value.(type) {
@@ -100,6 +102,13 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 		}
 		return "", false
 	}
+}
+
+func formatSignedLiteral(value reflect.Value) (string, bool) {
+	if !value.CanInt() {
+		return "", false
+	}
+	return strconv.FormatInt(value.Int(), 10), true
 }
 
 func formatGraphQLListLiteral(itemType schema.Type, value any) (string, bool) {
