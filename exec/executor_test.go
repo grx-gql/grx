@@ -655,6 +655,29 @@ func testAdvancedSchema(t *testing.T) *schema.Schema {
 	return schemaValue
 }
 
+func (testAdvancedQuery) OptionalEpisode() *testEpisode {
+	episode := testEpisodeEmpire
+	return &episode
+}
+
+func (testAdvancedQuery) Episodes() []*testEpisode {
+	episode := testEpisodeJedi
+	return []*testEpisode{nil, &episode}
+}
+
+func TestExecutorSerializesNullableEnums(t *testing.T) {
+	executor := New(testAdvancedSchema(t), nil)
+	response := executor.Execute(t.Context(), core.Request{Query: `{ optionalEpisode episodes }`})
+	if len(response.Errors) != 0 {
+		t.Fatalf("errors = %#v", response.Errors)
+	}
+	data := responseObject(t, response.Data)
+	episodes, ok := data["episodes"].([]any)
+	if data["optionalEpisode"] != "EMPIRE" || !ok || len(episodes) != 2 || episodes[0] != nil || episodes[1] != "JEDI" {
+		t.Fatalf("data = %#v", data)
+	}
+}
+
 func TestExecutorBindsEnumArgumentAndSerializesEnumValue(t *testing.T) {
 	executor := New(testAdvancedSchema(t), nil)
 	response := executor.Execute(context.Background(), core.Request{
