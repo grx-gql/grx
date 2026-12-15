@@ -104,8 +104,13 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 
 func formatGraphQLListLiteral(itemType schema.Type, value any) (string, bool) {
 	raw := reflect.ValueOf(value)
-	if !raw.IsValid() || (raw.Kind() != reflect.Slice && raw.Kind() != reflect.Array) {
-		return "", false
+	if raw.Kind() != reflect.Slice && raw.Kind() != reflect.Array {
+		// A single input value coerces to a list containing that value.
+		item, ok := formatGraphQLValueLiteral(itemType, value)
+		if !ok {
+			return "", false
+		}
+		return "[" + item + "]", true
 	}
 	parts := make([]string, 0, raw.Len())
 	for index := 0; index < raw.Len(); index++ {
