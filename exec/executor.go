@@ -480,10 +480,8 @@ func isNullableGraphQLType(t schema.Type) bool {
 
 func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any) (*core.OrderedObject, []core.Error) {
 	arena := lookupPathArena(ctx)
-	collector := (*incrementalCollector)(nil)
-	if arena != nil {
-		collector = arena.collector
-	}
+	collector := arenaCollector(arena)
+	mark := collector.mark()
 
 	flat, defers, flatErrs := e.prepareSelections(arena, object, selections, fragments)
 	var errors []core.Error
@@ -509,6 +507,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 				if arena != nil && arena.batch != nil && e.queryConcurrency > 1 && len(path) == 0 {
 					nullRoot = true
 				} else {
+					collector.discardFrom(mark)
 					return nil, errors
 				}
 			}
@@ -519,6 +518,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 		data.Set(key, value)
 	}
 	if nullRoot {
+		collector.discardFrom(mark)
 		return nil, errors
 	}
 	return finalizeSelectionObject(data, errors)
@@ -696,6 +696,8 @@ func (e *Executor) completeObjectValue(ctx context.Context, object *schema.Objec
 
 func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (any, []core.Error) {
 	arena := lookupPathArena(ctx)
+	collector := arenaCollector(arena)
+	mark := collector.mark()
 
 	raw := reflect.ValueOf(value)
 	if raw.Kind() == reflect.Pointer {
@@ -722,6 +724,7 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 				itemPath := extendAppendedPath(arena, path, index)
 				if raw.Index(index).IsNil() {
 					if !isNullableGraphQLType(itemType) {
+						collector.discardFrom(mark)
 						return nil, append(errors, newFieldError("non-null field resolved to null", itemPath, core.Location{}))
 					}
 					continue
@@ -731,6 +734,7 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 				if len(itemErrors) > 0 {
 					errors = append(errors, itemErrors...)
 					if item == nil && !isNullableGraphQLType(itemType) {
+						collector.discardFrom(mark)
 						return nil, errors
 					}
 				}
@@ -751,6 +755,7 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 		if len(itemErrors) > 0 {
 			errors = append(errors, itemErrors...)
 			if item == nil && !isNullableGraphQLType(itemType) {
+				collector.discardFrom(mark)
 				return nil, errors
 			}
 		}

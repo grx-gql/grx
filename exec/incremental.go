@@ -58,6 +58,23 @@ type incrementalCollector struct {
 	work []incrementalWork
 }
 
+func (c *incrementalCollector) mark() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.work)
+}
+
+// Completion appends child work in order. A null parent invalidates just the
+// suffix queued since its completion started.
+func (c *incrementalCollector) discardFrom(mark int) {
+	if c == nil {
+		return
+	}
+	clear(c.work[mark:])
+	c.work = c.work[:mark]
+}
+
 type incrementalWork struct {
 	loaderContext context.Context
 	object        *schema.Object
@@ -145,6 +162,7 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		initialCount = n
 	}
 
+	mark := collector.mark()
 	items := make([]any, 0, initialCount)
 	var errs []core.Error
 	for index := 0; index < initialCount; index++ {
@@ -154,6 +172,7 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		if len(itemErrors) > 0 {
 			errs = append(errs, itemErrors...)
 			if item == nil && !isNullableGraphQLType(itemType) {
+				collector.discardFrom(mark)
 				return nil, errs
 			}
 		}
@@ -218,6 +237,7 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 	initial := core.Response{Errors: fieldErrors}
 	if data == nil && len(fieldErrors) > 0 {
 		initial.DataNull = true
+		collector.work = nil
 	} else {
 		initial.Data = data
 	}

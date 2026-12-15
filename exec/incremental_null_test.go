@@ -10,6 +10,81 @@ import (
 	"github.com/grx-gql/grx/schema"
 )
 
+func TestInitialNullCancelsPendingWork(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+		want  []int
+	}{
+		{"root", `{ ... on Query @defer { other } fail }`, nil},
+		{"object", `{ item { must ... on Item @defer { later } } }`, nil},
+		{"nullable items", `{ items { must ... on Item @defer { later } } }`, []int{1}},
+		{"non-null items", `{ required { must ... on Item @defer { later } } }`, nil},
+		{"initial stream", `{ required @stream(initialCount:2) { must ... on Item @defer { later } } }`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scalar := &schema.Scalar{TypeName: "Int"}
+			required := &schema.NonNull{OfType: scalar}
+			var calls []int
+			item := &schema.Object{TypeName: "Item", Fields: map[string]*schema.Field{
+				"must": {Name: "must", Type: required, Resolver: func(_ context.Context, p schema.ResolveParams) (any, error) {
+					if p.Source == 0 {
+						return nil, nil
+					}
+					return p.Source, nil
+				}},
+				"later": {Name: "later", Type: scalar, Resolver: func(_ context.Context, p schema.ResolveParams) (any, error) {
+					calls = append(calls, p.Source.(int))
+					return p.Source, nil
+				}},
+			}}
+			list := func(context.Context, schema.ResolveParams) (any, error) { return []int{1, 0}, nil }
+			root := &schema.Object{TypeName: "Query", Fields: map[string]*schema.Field{
+				"fail": {Name: "fail", Type: required, Resolver: func(context.Context, schema.ResolveParams) (any, error) { return nil, nil }},
+				"other": {Name: "other", Type: scalar, Resolver: func(context.Context, schema.ResolveParams) (any, error) {
+					t.Fatal("unexpected deferred resolver")
+					return nil, nil
+				}},
+				"item":     {Name: "item", Type: item, Resolver: func(context.Context, schema.ResolveParams) (any, error) { return 0, nil }},
+				"items":    {Name: "items", Type: &schema.List{OfType: item}, Resolver: list},
+				"required": {Name: "required", Type: &schema.List{OfType: &schema.NonNull{OfType: item}}, Resolver: list},
+			}}
+			e := New(&schema.Schema{Query: root, Types: map[string]schema.Type{"Query": root, "Item": item, "Int": scalar}}, nil)
+			initial, patches := e.ExecuteIncremental(t.Context(), core.Request{Query: tc.query})
+			if len(initial.Errors) != 1 || initial.HasNext == nil || *initial.HasNext != (len(tc.want) > 0) {
+				t.Errorf("initial = %#v", initial)
+			}
+			if !reflect.DeepEqual(calls, tc.want) || len(patches) != len(tc.want) {
+				t.Fatalf("calls = %v, patches = %d, want %v", calls, len(patches), tc.want)
+			}
+		})
+	}
+}
+
+func TestInitialNullListKeepsIndependentStream(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: orderedListQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := s.Query.Fields["items"]
+	list := items.Type.(*schema.List)
+	list.OfType = &schema.NonNull{OfType: list.OfType}
+	items.Resolver = func(context.Context, schema.ResolveParams) (any, error) {
+		return []*orderedListRow{{ID: "1"}, nil}, nil
+	}
+	req := core.Request{Query: `{
+		other: items @stream(initialCount:0,label:"other") { id }
+		items { id ... on orderedListRow @defer(label:"dropped") { name } }
+	}`}
+	initial, patches := New(s, nil).ExecuteIncremental(t.Context(), req)
+	if len(initial.Errors) != 1 || initial.HasNext == nil || !*initial.HasNext {
+		t.Fatalf("initial = %#v", initial)
+	}
+	if len(patches) != 2 || patches[0].Label != "other" || patches[1].Label != "other" {
+		t.Fatalf("patches = %#v", patches)
+	}
+}
+
 func TestLateNonNullStreamItemStopsAtStreamBoundary(t *testing.T) {
 	scalar := &schema.Scalar{TypeName: "Int"}
 	list := &schema.List{OfType: &schema.NonNull{OfType: scalar}}
