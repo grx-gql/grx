@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -987,15 +988,19 @@ func (b *Builder) parseDefaultValue(goType reflect.Type, raw string) (any, error
 	case reflect.String:
 		return raw, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		value, err := strconv.ParseInt(raw, 10, 64)
+		// GraphQL Int is signed 32-bit even when the Go field is wider.
+		value, err := strconv.ParseInt(raw, 10, min(32, baseType.Bits()))
 		if err != nil {
 			return nil, err
 		}
 		return reflect.ValueOf(value).Convert(baseType).Interface(), nil
 	case reflect.Float32, reflect.Float64:
-		value, err := strconv.ParseFloat(raw, 64)
+		value, err := strconv.ParseFloat(raw, baseType.Bits())
 		if err != nil {
 			return nil, err
+		}
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil, fmt.Errorf("Float default %q must be finite", raw)
 		}
 		return reflect.ValueOf(value).Convert(baseType).Interface(), nil
 	case reflect.Bool:
