@@ -24,6 +24,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ matrix.go-version }}
+          check-latest: true
 
       - name: Test
         run: go test -race ./...
@@ -34,7 +35,8 @@ jobs:
       - name: Set up Go for Redis module
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: pubsub/redis/go.mod
+          go-version: "1.26.x"
+          check-latest: true
           cache-dependency-path: pubsub/redis/go.sum
 
       - name: Test Redis module
@@ -44,7 +46,8 @@ jobs:
       - name: Set up Go for CORS integrations
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: integration/cors/go.mod
+          go-version: "1.26.x"
+          check-latest: true
           cache-dependency-path: integration/cors/go.sum
 
       - name: Test external CORS integrations
