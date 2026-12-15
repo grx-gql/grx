@@ -40,6 +40,33 @@ func TestPrintSDLIncludesExpectedDefinitions(t *testing.T) {
 	}
 }
 
+type numericDefaultQuery struct{}
+type defaultPageSize int16
+type defaultRatio float32
+
+func (numericDefaultQuery) Scale(args struct {
+	Small int8            `gql:"small,default=-12"`
+	Limit int16           `gql:"limit,default=420"`
+	Rate  float32         `gql:"rate,default=0.1"`
+	Page  defaultPageSize `gql:"page,default=25"`
+	Ratio defaultRatio    `gql:"ratio,default=0.2"`
+}) float32 {
+	return args.Rate
+}
+
+func TestPrintSDLNumericArgumentDefaults(t *testing.T) {
+	s, err := Build(Config{Query: numericDefaultQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := PrintSDL(s)
+	for _, want := range []string{"small: Int = -12", "limit: Int = 420", "rate: Float = 0.1", "page: Int = 25", "ratio: Float = 0.2"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in SDL:\n%s", want, got)
+		}
+	}
+}
+
 func TestPrintSDLNilSchema(t *testing.T) {
 	if PrintSDL(nil) != "" {
 		t.Fatal("expected empty string for nil schema")
