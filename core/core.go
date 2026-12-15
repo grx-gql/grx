@@ -60,7 +60,7 @@ type IncrementalPayload struct {
 	Label string `json:"label,omitempty"`
 	Path  []any  `json:"path,omitempty"`
 	Data  any    `json:"data,omitempty"`
-	Items []any  `json:"items,omitempty"`
+	Items []any  `json:"items,omitzero"`
 	// ItemsNull marks a failed stream boundary, encoded as items:null.
 	ItemsNull  bool           `json:"-"`
 	Errors     []Error        `json:"errors,omitempty"`
