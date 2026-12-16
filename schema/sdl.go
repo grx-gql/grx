@@ -51,10 +51,7 @@ func PrintSDL(s *Schema) string {
 				}
 				fmt.Fprintf(&b, "  %s", v.Name)
 				if v.IsDeprecated && !hasAppliedDirective(v.Directives, "deprecated") {
-					b.WriteString(" @deprecated")
-					if v.DeprecationReason != nil && *v.DeprecationReason != "" {
-						fmt.Fprintf(&b, "(reason: %s)", quoteSDLString(*v.DeprecationReason))
-					}
+					writeDeprecation(&b, v.DeprecationReason)
 				}
 				writeAppliedDirectives(&b, v.Directives, s.DirectiveDefinitions)
 				b.WriteByte('\n')
@@ -210,10 +207,7 @@ func formatField(f *Field, input bool, definitions map[string]*DirectiveDefiniti
 		}
 	}
 	if f.IsDeprecated && !hasAppliedDirective(f.Directives, "deprecated") {
-		sb.WriteString(" @deprecated")
-		if f.DeprecationReason != nil && *f.DeprecationReason != "" {
-			fmt.Fprintf(&sb, "(reason: %s)", quoteSDLString(*f.DeprecationReason))
-		}
+		writeDeprecation(&sb, f.DeprecationReason)
 	}
 	writeAppliedDirectives(&sb, f.Directives, definitions)
 	sb.WriteByte('\n')

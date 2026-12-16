@@ -42,12 +42,23 @@ func writeInputValue(b *strings.Builder, value InputValue, definitions map[strin
 		fmt.Fprintf(b, " = %s", formatDirectiveValue(value.DefaultValue, value.Type))
 	}
 	if value.IsDeprecated && !hasAppliedDirective(value.Directives, "deprecated") {
-		b.WriteString(" @deprecated")
-		if value.DeprecationReason != nil {
-			fmt.Fprintf(b, "(reason: %s)", quoteSDLString(*value.DeprecationReason))
-		}
+		writeDeprecation(b, value.DeprecationReason)
 	}
 	writeAppliedDirectives(b, value.Directives, definitions)
+}
+
+func writeDeprecation(b *strings.Builder, reason *string) {
+	if reason == nil {
+		b.WriteString(" @deprecated")
+		return
+	}
+	if *reason == "" {
+		b.WriteString(` @deprecated(reason: "")`)
+		return
+	}
+	b.WriteString(" @deprecated(reason: ")
+	b.WriteString(quoteSDLString(*reason))
+	b.WriteByte(')')
 }
 
 func writeAppliedDirectives(b *strings.Builder, directives []AppliedDirective, definitions map[string]*DirectiveDefinition) {
