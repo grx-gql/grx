@@ -389,9 +389,7 @@ func (b *Builder) buildMethodField(receiver any, method reflect.Method) (*Field,
 		Type:       outputType,
 		Args:       args,
 		ArgsByName: inputValueMap(args),
-		Resolver: func(ctx context.Context, params ResolveParams) (any, error) {
-			return b.callResolver(ctx, receiver, method, argsType, params.Args)
-		},
+		Resolver:   b.methodResolver(receiver, method, argsType),
 	}
 
 	return field, nil
@@ -423,25 +421,39 @@ func resolverArgsType(method reflect.Method) (reflect.Type, error) {
 	return argsType, nil
 }
 
-func (b *Builder) callResolver(ctx context.Context, receiver any, method reflect.Method, argsType reflect.Type, args map[string]any) (any, error) {
-	values := []reflect.Value{reflect.ValueOf(receiver)}
-	if method.Type.NumIn() > 1 && method.Type.In(1) == reflect.TypeOf((*context.Context)(nil)).Elem() {
-		values = append(values, reflect.ValueOf(ctx))
-	}
-	if argsType != nil {
-		argValue, err := b.buildArgs(argsType, args)
-		if err != nil {
-			return nil, err
+func (b *Builder) methodResolver(receiver any, method reflect.Method, argsType reflect.Type) Resolver {
+	root := reflect.ValueOf(receiver)
+	call := method.Func
+	arity := method.Type.NumIn()
+	hasContext := arity == 3 || arity == 2 && argsType == nil
+	// A concrete error such as a struct is an error even at its zero value.
+	var nilableError bool
+	if method.Type.NumOut() == 2 {
+		switch method.Type.Out(1).Kind() {
+		case reflect.Interface, reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+			nilableError = true
 		}
-		values = append(values, argValue)
 	}
 
-	results := method.Func.Call(values)
-	if len(results) == 2 && !results[1].IsNil() {
-		return nil, results[1].Interface().(error)
-	}
+	return func(ctx context.Context, params ResolveParams) (any, error) {
+		values := [3]reflect.Value{root}
+		if hasContext {
+			values[1] = reflect.ValueOf(ctx)
+		}
+		if argsType != nil {
+			args, err := b.buildArgs(argsType, params.Args)
+			if err != nil {
+				return nil, err
+			}
+			values[arity-1] = args
+		}
 
-	return results[0].Interface(), nil
+		results := call.Call(values[:arity])
+		if len(results) == 2 && (!nilableError || !results[1].IsNil()) {
+			return nil, results[1].Interface().(error)
+		}
+		return results[0].Interface(), nil
+	}
 }
 
 func (b *Builder) buildArgs(argsType reflect.Type, args map[string]any) (reflect.Value, error) {
