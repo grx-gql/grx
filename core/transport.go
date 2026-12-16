@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -93,13 +94,20 @@ func DecodeGraphQLParameters(parameters url.Values) (GraphQLBody, error) {
 // WriteGraphQLResponse writes value using the GraphQL-over-HTTP response
 // media type. charset=utf-8 is appended when not already present.
 func WriteGraphQLResponse(w http.ResponseWriter, status int, mediaType string, value any) {
+	buf := responseDataBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer responseDataBufPool.Put(buf)
+	if err := json.NewEncoder(buf).Encode(value); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if !strings.Contains(mediaType, "charset=") {
 		mediaType += "; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", mediaType)
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(value); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	if _, err := buf.WriteTo(w); err != nil {
+		return
 	}
 }
 
