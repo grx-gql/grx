@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,6 +48,37 @@ func TestCloseFrameStatusAndReasonValidation(t *testing.T) {
 			}
 			if op != OpcodeClose || len(payload) < 2 || binary.BigEndian.Uint16(payload[:2]) != tc.want {
 				t.Fatalf("close response = %x, want %d", payload, tc.want)
+			}
+		})
+	}
+}
+
+func TestSendCloseReason(t *testing.T) {
+	prefix := strings.Repeat("x", 120)
+	for _, tc := range []struct {
+		name, reason, want string
+	}{
+		{"empty", "", ""},
+		{"ASCII overflow", prefix + "abcd", prefix + "abc"},
+		{"exact fit", prefix + "中", prefix + "中"},
+		{"split two bytes", prefix + "abé", prefix + "ab"},
+		{"split three bytes", prefix + "a中", prefix + "a"},
+		{"split four bytes", prefix + "🙂", prefix},
+		{"literal replacement", "a\uFFFDb\xfftail", "a\uFFFDb"},
+		{"complete before invalid byte", prefix + "abc\x80", prefix + "abc"},
+		{"invalid encoding", "ok\xfftail", "ok"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := netPipeConn(t)
+			defer client.Close()
+			defer server.Close()
+			go server.SendClose(closeNormal, tc.reason)
+			op, payload, fin, err := readFrame(t, client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if op != OpcodeClose || !fin || len(payload) < 2 || binary.BigEndian.Uint16(payload) != closeNormal || string(payload[2:]) != tc.want {
+				t.Fatalf("close frame opcode=%d fin=%v body=%q, want reason %q", op, fin, payload, tc.want)
 			}
 		})
 	}
