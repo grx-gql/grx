@@ -267,7 +267,7 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 		}
 		var payload core.IncrementalPayload
 		if cursor, ok := item.itemVal.(*sequenceCursor); ok {
-			payload = e.advanceSequence(ctx, collector, item, cursor)
+			payload = cursor.advance(ctx, e, collector, item)
 			if payload.IsStreamEnd() && len(collector.work) > 0 {
 				continue
 			}
@@ -341,7 +341,7 @@ func incrementalWorkOutsidePath(work []incrementalWork, path []any) []incrementa
 		if !incrementalPathContains(path, item.path) {
 			remaining = append(remaining, item)
 		} else if cursor, ok := item.itemVal.(*sequenceCursor); ok {
-			cursor.stop()
+			cursor.release()
 		}
 	}
 	return remaining

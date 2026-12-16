@@ -91,11 +91,13 @@ func (e *Executor) completeSequence(ctx context.Context, source schema.ListSourc
 	return items, errs
 }
 
-func (e *Executor) advanceSequence(ctx context.Context, collector *incrementalCollector, work incrementalWork, cursor *sequenceCursor) core.IncrementalPayload {
+func (cursor *sequenceCursor) release() { cursor.stop() }
+
+func (cursor *sequenceCursor) advance(ctx context.Context, e *Executor, collector *incrementalCollector, work incrementalWork) core.IncrementalPayload {
 	queued := false
 	defer func() {
 		if !queued {
-			cursor.stop()
+			cursor.release()
 		}
 	}()
 	value, err, ok := cursor.pull()
@@ -123,7 +125,7 @@ func (e *Executor) advanceSequence(ctx context.Context, collector *incrementalCo
 func (c *incrementalCollector) stopSequences() {
 	for _, work := range c.work {
 		if cursor, ok := work.itemVal.(*sequenceCursor); ok {
-			cursor.stop()
+			cursor.release()
 		}
 	}
 }
