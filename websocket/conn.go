@@ -507,6 +507,33 @@ func (c *Conn) Close() error {
 	return c.conn.Close()
 }
 
+// Every peer gets the same unmasked, final control frame. Prepare its
+// header and payload once so each shutdown requires a single socket write.
+func shutdownFrame() []byte {
+	const reason = "server shutting down"
+	frame := make([]byte, 4+len(reason))
+	frame[0] = 0x80 | OpcodeClose
+	frame[1] = byte(2 + len(reason))
+	binary.BigEndian.PutUint16(frame[2:], closeGoingAway)
+	copy(frame[4:], reason)
+	return frame
+}
+
+// sendShutdown serializes the final write with existing operations. Close
+// the socket even if the peer already left or the write deadline expired.
+func (c *Conn) sendShutdown(frame []byte) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if !c.isClosed() {
+		c.markClosed()
+		if c.writeTimeout > 0 {
+			_ = c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
+		}
+		_, _ = c.conn.Write(frame)
+	}
+	_ = c.conn.Close()
+}
+
 // deflate compresses data for a permessage-deflate message using
 // no-context-takeover semantics: a fresh DEFLATE stream is sync-flushed and the
 // trailing empty block (0x00 0x00 0xFF 0xFF) is removed per RFC 7692 §7.2.1.

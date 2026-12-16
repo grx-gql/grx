@@ -116,7 +116,7 @@ type WebSocketTransport struct {
 	mu       sync.Mutex
 	active   map[*Conn]struct{}
 	draining bool
-	wg       sync.WaitGroup
+	drained  chan struct{}
 }
 
 // New returns a WebSocketTransport ready to be registered with the server.
@@ -144,7 +144,6 @@ func (t *WebSocketTransport) register(c *Conn) bool {
 		t.active = make(map[*Conn]struct{})
 	}
 	t.active[c] = struct{}{}
-	t.wg.Add(1)
 	return true
 }
 
@@ -152,37 +151,48 @@ func (t *WebSocketTransport) unregister(c *Conn) {
 	t.mu.Lock()
 	if _, ok := t.active[c]; ok {
 		delete(t.active, c)
-		t.wg.Done()
+		if t.drained != nil && len(t.active) == 0 {
+			close(t.drained)
+		}
 	}
 	t.mu.Unlock()
 }
 
-// Shutdown gracefully drains active WebSocket connections: new upgrades are
-// refused, every live connection is closed with code 1001 (Going Away), and the
-// call blocks until all connections finish or ctx is cancelled.
+// Shutdown refuses new upgrades and sends code 1001 (Going Away) to each
+// live peer. Canceling ctx interrupts pending writes and closes any remaining
+// connections. Concurrent callers share the same drain.
 func (t *WebSocketTransport) Shutdown(ctx context.Context) error {
 	t.mu.Lock()
+	start := !t.draining
 	t.draining = true
+	if len(t.active) == 0 {
+		t.mu.Unlock()
+		return nil
+	}
+	if start {
+		t.drained = make(chan struct{})
+	}
+	drained := t.drained
 	conns := make([]*Conn, 0, len(t.active))
 	for c := range t.active {
 		conns = append(conns, c)
 	}
 	t.mu.Unlock()
 
-	for _, c := range conns {
-		c.SendClose(closeGoingAway, "server shutting down")
-		_ = c.Close()
+	if start && ctx.Err() == nil {
+		// A stalled writer must not delay the other peers' close frames.
+		frame := shutdownFrame()
+		for _, c := range conns {
+			go c.sendShutdown(frame)
+		}
 	}
-
-	done := make(chan struct{})
-	go func() {
-		t.wg.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
+	case <-drained:
 		return nil
 	case <-ctx.Done():
+		for _, c := range conns {
+			_ = c.Close()
+		}
 		return ctx.Err()
 	}
 }
