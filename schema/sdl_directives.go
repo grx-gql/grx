@@ -98,6 +98,9 @@ func formatDirectiveValue(value any, typ Type) string {
 	if nonNull, ok := typ.(*NonNull); ok {
 		return formatDirectiveValue(value, nonNull.OfType)
 	}
+	if scalar, ok := typ.(*Scalar); ok && scalar.ValueToLiteral != nil {
+		return printScalarDefault(scalar, value)
+	}
 	if _, ok := typ.(*Enum); ok {
 		if name, ok := value.(string); ok {
 			return name

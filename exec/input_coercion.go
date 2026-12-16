@@ -15,9 +15,11 @@ func coerceArguments(defs []schema.InputValue, values map[string]any) (map[strin
 	out := make(map[string]any, len(defs))
 	for _, def := range defs {
 		raw, exists := values[def.Name]
+		coerce := coerceLiteralScalarInput
 		if !exists {
 			if def.DefaultValue != nil {
 				raw = def.DefaultValue
+				coerce = coerceBuiltinScalarInput
 			} else {
 				if _, required := def.Type.(*schema.NonNull); required {
 					return nil, fmt.Errorf("missing required argument %q", def.Name)
@@ -25,7 +27,7 @@ func coerceArguments(defs []schema.InputValue, values map[string]any) (map[strin
 				continue
 			}
 		}
-		coerced, err := coerceInputValue(def.Type, raw)
+		coerced, err := coerceInputValueUsing(def.Type, raw, coerce)
 		if err != nil {
 			return nil, fmt.Errorf("argument %q: %w", def.Name, err)
 		}
@@ -41,6 +43,9 @@ func coerceInputValue(inputType schema.Type, raw any) (any, error) {
 }
 
 func coerceBuiltinScalarInput(scalar *schema.Scalar, raw any) (any, error) {
+	if literal, ok := raw.(enumLiteral); ok {
+		raw = string(literal)
+	}
 	return coerceScalarInput(scalar.TypeName, raw)
 }
 
@@ -53,9 +58,6 @@ func coerceInputValueUsing(inputType schema.Type, raw any, scalarCoercer scalarI
 			return coerceInputValueUsing(inputType, nil, scalarCoercer)
 		}
 		return coerceInputValueUsing(inputType, ref.Value, scalarCoercer)
-	}
-	if literal, ok := raw.(enumLiteral); ok {
-		raw = string(literal)
 	}
 	switch typed := inputType.(type) {
 	case *schema.NonNull:
@@ -93,6 +95,9 @@ func coerceInputValueUsing(inputType schema.Type, raw any, scalarCoercer scalarI
 	case *schema.Enum:
 		if raw == nil {
 			return nil, nil
+		}
+		if literal, ok := raw.(enumLiteral); ok {
+			raw = string(literal)
 		}
 		parsed, err := typed.Parse(raw)
 		if err == nil {

@@ -43,6 +43,10 @@ func formatGraphQLValueLiteral(valueType schema.Type, value any) (string, bool) 
 		enumName, ok := name.(string)
 		return enumName, ok
 	case *schema.Scalar:
+		if typed.ValueToLiteral != nil {
+			literal, err := typed.FormatLiteral(value)
+			return literal, err == nil
+		}
 		return formatGraphQLScalarLiteral(typed.TypeName, value)
 	default:
 		return "", false

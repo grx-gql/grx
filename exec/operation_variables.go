@@ -16,8 +16,10 @@ func coerceOperationVariables(s *schema.Schema, doc document, provided map[strin
 	for _, name := range doc.Variables {
 		definition := doc.VariableDefinitions[name]
 		raw, present := provided[name]
+		coerce := coerceVariableScalarInput
 		if !present && definition.HasDefault {
 			raw, present = definition.DefaultValue, true
+			coerce = coerceOperationDefaultScalar
 		}
 		typeReference := doc.VariableTypes[name]
 		required := strings.HasSuffix(typeReference, "!")
@@ -28,14 +30,15 @@ func coerceOperationVariables(s *schema.Schema, doc document, provided map[strin
 			continue
 		}
 		inputType := variableTypeFromReference(s, strings.TrimSuffix(typeReference, "!"))
-		value, err := coerceInputValueUsing(inputType, raw, coerceVariableScalarInput)
+		value, err := coerceInputValueUsing(inputType, raw, coerce)
 		if err != nil {
 			return document{}, newValidationError(definition.Location, `Variable "$%s" of type "%s": %s`, name, typeReference, err.Error())
 		}
 		if required && value == nil {
 			return document{}, newValidationError(definition.Location, `Variable "$%s" of type "%s": expected non-null %s`, name, typeReference, typeReference)
 		}
-		values[name] = variableRef{Name: name, Value: value, HasValue: true, Coerced: true}
+		scalar, _ := inputType.(*schema.Scalar)
+		values[name] = variableRef{Name: name, Value: value, HasValue: true, Coerced: true, scalar: scalar}
 	}
 	return bindOperationVariables(doc, values), nil
 }
@@ -44,7 +47,7 @@ func coerceVariableScalarInput(scalar *schema.Scalar, raw any) (any, error) {
 	if raw == nil {
 		return nil, nil
 	}
-	value, err := coerceScalarInput(scalar.TypeName, raw)
+	value, err := coerceBuiltinScalarInput(scalar, raw)
 	if err != nil {
 		return nil, err
 	}

@@ -59,6 +59,8 @@ type Scalar struct {
 	TypeName       string
 	Description    string
 	SpecifiedByURL string
+	ParseLiteral   func(Literal) (any, error)
+	ValueToLiteral func(any) (Literal, error)
 	serializeFn    func(any) (any, error)
 	Directives     []AppliedDirective
 	parseFn        func(any) (any, error)
@@ -82,7 +84,10 @@ func (s *Scalar) Parse(value any) (any, error) {
 	if s.parseFn == nil {
 		return value, nil
 	}
-	parsed, err := s.parseFn(value)
+	return s.normalizeInput(s.parseFn(value))
+}
+
+func (s *Scalar) normalizeInput(parsed any, err error) (any, error) {
 	if err != nil || parsed == nil {
 		return parsed, err
 	}

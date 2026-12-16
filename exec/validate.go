@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -606,6 +607,12 @@ func validateInputValue(t schema.Type, value any, loc core.Location, label strin
 		if value == nil {
 			return nil
 		}
+		if typed.ParseLiteral != nil {
+			if _, err := coerceLiteralScalarInput(typed, value); err != nil && !errors.Is(err, errUnboundLiteralVariable) {
+				return []validationError{newValidationError(loc, "Invalid %s literal: %s", typed.Name(), err)}
+			}
+			return nil
+		}
 		return validateScalarLiteral(typed.TypeName, value, loc)
 	default:
 		return nil
@@ -774,4 +781,3 @@ func typeString(t schema.Type) string {
 	}
 	return t.Name()
 }
-

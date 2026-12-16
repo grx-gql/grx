@@ -35,6 +35,10 @@ func validateInputValue(parent string, value InputValue) []SchemaError {
 	errs := validateSchemaName("Input value on "+parent, value.Name)
 	if !isInputType(value.Type) {
 		errs = append(errs, SchemaError{Message: fmt.Sprintf("Input value %s.%s must have an input type.", parent, value.Name)})
+	} else if value.DefaultValue != nil {
+		if err := validateScalarDefault(value.Type, value.DefaultValue); err != nil {
+			errs = append(errs, SchemaError{Message: fmt.Sprintf("Invalid %s default for %s.%s: %v", value.Type.Name(), parent, value.Name, err)})
+		}
 	}
 	if _, required := value.Type.(*NonNull); required && value.DefaultValue == nil && value.IsDeprecated {
 		errs = append(errs, SchemaError{Message: fmt.Sprintf("Required input value %s.%s must not be deprecated.", parent, value.Name)})
