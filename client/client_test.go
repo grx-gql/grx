@@ -91,6 +91,42 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
+func TestClientExecResponseEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		status            int
+		body              string
+		wantErr           string
+		wantGraphQLErrors int
+	}{
+		{"gateway failure", 503, `{"message":"unavailable"}`, "http 503", 0},
+		{"empty object", 200, `{}`, "http 200", 0},
+		{"null body", 200, `null`, "http 200", 0},
+		{"empty errors", 200, `{"errors":[]}`, "http 200", 0},
+		{"trailing object", 200, `{"data":{}}{}`, "http 200", 0},
+		{"request error", 400, `{"errors":[{"message":"invalid query"}]}`, "", 1},
+		{"partial", 200, `{"data":{"name":null},"errors":[{"message":"failed"}]}`, "", 1},
+		{"root error", 200, `{"data":null,"errors":[{"message":"failed"}]}`, "", 1},
+		{"patch", 200, `{"incremental":[{"items":[1]}],"hasNext":true}`, "", 0},
+		{"complete", 200, `{"hasNext":false}`, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			c := client.New("http://example.com/graphql", client.WithHTTPClient(&http.Client{Transport: transport}))
+			resp, err := c.Exec(t.Context(), &client.Request{Query: `{ name }`})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+				}
+			} else if err != nil || len(resp.Errors) != tc.wantGraphQLErrors {
+				t.Fatalf("response = %#v, error = %v", resp, err)
+			}
+		})
+	}
+}
+
 func TestClientOptionsAndErrorBranches(t *testing.T) {
 	var sawAccept string
 	httpClient := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
