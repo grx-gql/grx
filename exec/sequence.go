@@ -11,8 +11,10 @@ import (
 
 // A cursor occupies a single queue entry irrespective of the producer length.
 type sequenceCursor struct {
-	next func() (any, error, bool)
-	stop func()
+	executor *Executor
+	ctx      context.Context
+	next     func() (any, error, bool)
+	stop     func()
 }
 
 func (c *sequenceCursor) pull() (value any, err error, ok bool) {
@@ -45,11 +47,11 @@ func (e *Executor) completeSequence(ctx context.Context, source schema.ListSourc
 		return nil, nil
 	}
 	next, stop := iter.Pull2(seq)
-	cursor := &sequenceCursor{next: next, stop: stop}
+	cursor := sequenceCursor{executor: e, ctx: ctx, next: next, stop: stop}
 	queued := false
 	defer func() {
 		if !queued {
-			stop()
+			cursor.release()
 		}
 	}()
 	items := make([]any, 0)
@@ -73,15 +75,29 @@ func (e *Executor) completeSequence(ctx context.Context, source schema.ListSourc
 		items = append(items, item)
 	}
 	work.path = appendPath(path, len(items))
-	work.itemVal = cursor
-	work.stream = true
-	work.loaderContext = ctx
-	collector.work = append(collector.work, work)
+	cursor.enqueue(collector, work)
 	queued = true
 	return items, errs
 }
 
-func (cursor *sequenceCursor) release() { cursor.stop() }
+// Only a sequence with pending items needs a cursor on the heap.
+func (cursor sequenceCursor) enqueue(collector *incrementalCollector, work incrementalWork) {
+	work.itemVal = &cursor
+	work.stream = true
+	work.loaderContext = cursor.ctx
+	collector.work = append(collector.work, work)
+}
+
+// Stopping resumes the producer's deferred cleanup. Report a cleanup panic
+// without replacing the original failure or interrupting sibling cleanup.
+func (cursor *sequenceCursor) release() {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			cursor.executor.notifyError(cursor.ctx, fmt.Errorf("panic during list cleanup: %v", recovered))
+		}
+	}()
+	cursor.stop()
+}
 
 func (cursor *sequenceCursor) advance(ctx context.Context, e *Executor, collector *incrementalCollector, work incrementalWork) core.IncrementalPayload {
 	queued := false

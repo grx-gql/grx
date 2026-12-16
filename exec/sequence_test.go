@@ -10,6 +10,7 @@ import (
 
 	"github.com/grx-gql/grx/core"
 	"github.com/grx-gql/grx/loader"
+	"github.com/grx-gql/grx/plugins"
 	"github.com/grx-gql/grx/schema"
 )
 
@@ -271,5 +272,46 @@ func TestSequencePrunedParent(t *testing.T) {
 				t.Fatalf("got %d pulls, %d stops, %d patches and %v errors, want %d pulls and stops, no patches and one error", pulls, stops, len(patches), r.Errors, tc.want)
 			}
 		})
+	}
+}
+
+func TestSequenceCleanupAfterWriteFailure(t *testing.T) {
+	stopped := 0
+	s := sequenceSchema(t, func(yield func(int, error) bool) {
+		defer func() {
+			stopped++
+			if stopped == 1 {
+				panic("cleanup failed")
+			}
+		}()
+		yield(1, nil)
+	})
+	hook := &incrementalResponseHook{}
+	e := New(s, []plugins.Plugin{hook}, WithClientErrorMasking("hidden"))
+	writeErr := errors.New("write failed")
+	req := core.Request{Query: "{a:numbers @stream(initialCount:1) b:numbers @stream(initialCount:1)}"}
+	err := e.ExecuteIncrementalStream(t.Context(), req, func(core.Response) error { return writeErr }, nil)
+	if err != writeErr || stopped != 2 || hook.observed == nil || !strings.Contains(hook.observed.Error(), "cleanup failed") {
+		t.Fatalf("write error %v, stopped %d producers, observed %v", err, stopped, hook.observed)
+	}
+}
+
+func TestSequenceCleanupAfterRequiredItemFailure(t *testing.T) {
+	s := sequenceSchema(t, func(yield func(int, error) bool) {
+		defer func() { panic("cleanup failed") }()
+		yield(0, errors.New("bad item"))
+	})
+	s.Query.Fields["numbers"].Type = &schema.List{OfType: &schema.NonNull{OfType: s.Types["Int"]}}
+	for _, query := range []string{"{numbers}", "{numbers @stream(initialCount:1)}", "{numbers @stream(initialCount:0)}"} {
+		hook := &incrementalResponseHook{}
+		e := New(s, []plugins.Plugin{hook}, WithClientErrorMasking("hidden"))
+		r, patches := e.ExecuteIncremental(t.Context(), core.Request{Query: query})
+		failures := r.Errors
+		for _, p := range patches {
+			failures = append(failures, p.Errors...)
+		}
+		if len(failures) != 1 || failures[0].Message != "hidden" || !reflect.DeepEqual(failures[0].Path, []any{"numbers", 0}) || hook.observed == nil || !strings.Contains(hook.observed.Error(), "cleanup failed") {
+			t.Errorf("%s: errors %+v, observed %v", query, failures, hook.observed)
+		}
 	}
 }
