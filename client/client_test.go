@@ -100,6 +100,14 @@ func TestClientExecResponseEnvelope(t *testing.T) {
 		wantGraphQLErrors int
 	}{
 		{"gateway failure", 503, `{"message":"unavailable"}`, "http 503", 0},
+		{"gateway text", 502, `{"data":"maintenance"}`, "http 502", 0},
+		{"boolean data", 200, `{"data":false}`, "object or null", 0},
+		{"numeric data", 200, `{"data":0}`, "object or null", 0},
+		{"array data", 200, `{"data":[]}`, "object or null", 0},
+		{"invalid partial", 200, `{"data":[{}],"errors":[{"message":"failed"}]}`, "object or null", 0},
+		{"empty selection", 200, `{"data":{}}`, "", 0},
+		{"nested lists", 200, `{"data":{"values":[0,false,null,"text",{}]}}`, "", 0},
+		{"null data", 200, `{"data":null}`, "", 0},
 		{"empty object", 200, `{}`, "http 200", 0},
 		{"null body", 200, `null`, "http 200", 0},
 		{"empty errors", 200, `{"errors":[]}`, "http 200", 0},

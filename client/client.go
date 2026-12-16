@@ -108,7 +108,11 @@ func (c *Client) Exec(ctx context.Context, req *Request, opts ...RequestOption) 
 	if err := gql.UnmarshalJSON(body); err != nil {
 		return Response{}, fmt.Errorf("decode GraphQL response (http %d): %w", httpResp.StatusCode, err)
 	}
-	if gql.Data == nil && !gql.DataNull && len(gql.Errors) == 0 && len(gql.Incremental) == 0 && gql.HasNext == nil {
+	if gql.Data != nil {
+		if _, ok := gql.Data.(map[string]any); !ok {
+			return Response{}, fmt.Errorf("decode GraphQL response (http %d): expected data to be an object or null, got %T", httpResp.StatusCode, gql.Data)
+		}
+	} else if !gql.DataNull && len(gql.Errors) == 0 && len(gql.Incremental) == 0 && gql.HasNext == nil {
 		return Response{}, fmt.Errorf("decode GraphQL response (http %d): missing data, errors or incremental result", httpResp.StatusCode)
 	}
 	return gql, nil
