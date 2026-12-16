@@ -191,3 +191,85 @@ func BenchmarkSequence(b *testing.B) {
 		}
 	})
 }
+
+func TestSequenceNullList(t *testing.T) {
+	var seq schema.Sequence[int]
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"nil", seq},
+		{"pointer", &seq},
+	} {
+		for _, required := range []bool{false, true} {
+			s := sequenceSchema(t, nil)
+			field := s.Query.Fields["numbers"]
+			field.Resolver = func(context.Context, schema.ResolveParams) (any, error) { return tc.value, nil }
+			if required {
+				field.Type = &schema.NonNull{OfType: field.Type}
+			}
+			e := New(s, nil)
+			for _, q := range []string{"{a:numbers}", "{a:numbers @stream(initialCount:0)}", "{a:numbers @stream(initialCount:1)}"} {
+				r, p := e.ExecuteIncremental(t.Context(), core.Request{Query: q})
+				if len(p) != 0 || r.HasNext == nil || *r.HasNext {
+					t.Fatalf("unexpected pending work %s: %+v %+v", q, r, p)
+				}
+				if required {
+					if !r.DataNull || len(r.Errors) != 1 || r.Errors[0].Message != "non-null field resolved to null" || !reflect.DeepEqual(r.Errors[0].Path, []any{"a"}) || !reflect.DeepEqual(r.Errors[0].Locations, []core.Location{{Line: 1, Column: 2}}) {
+						t.Errorf("%s %s: expected null data and one located error, got %+v", tc.name, q, r)
+					}
+				} else if len(r.Errors) != 0 || roadmapAuditJSON(t, r.Data) != `{"a":null}` {
+					t.Errorf("%s %s: expected nullable field, got %+v", tc.name, q, r)
+				}
+			}
+		}
+	}
+}
+
+func TestSequencePrunedParent(t *testing.T) {
+	for _, tc := range []struct {
+		name, query string
+		want        int
+	}{
+		{"root", "{ numbers @stream(initialCount:1) fail }", 1},
+		{"object", "{ item {numbers @stream(initialCount:1) fail} }", 1},
+		{"list", "{items {numbers @stream(initialCount:1) fail}}", 2},
+		{"streamed prefix", "{items @stream(initialCount:2) {numbers @stream(initialCount:1) fail}}", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := ParseSDL("type Query {numbers:[Int] fail:Int! item:Item items:[Item!]} type Item {numbers:[Int] fail:Int!}")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pulls, stops := 0, 0
+			nums := func(context.Context, schema.ResolveParams) (any, error) {
+				return schema.Sequence[int](func(yield func(int, error) bool) {
+					defer func() { stops++ }()
+					for i := range 2 {
+						pulls++
+						if !yield(i, nil) {
+							return
+						}
+					}
+				}), nil
+			}
+			fail := func(_ context.Context, p schema.ResolveParams) (any, error) {
+				if p.Source == 1 {
+					return 1, nil
+				}
+				return nil, nil
+			}
+			for _, obj := range []*schema.Object{s.Query, s.Types["Item"].(*schema.Object)} {
+				obj.Fields["numbers"].Resolver = nums
+				obj.Fields["fail"].Resolver = fail
+			}
+			s.Query.Fields["item"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { return 0, nil }
+			s.Query.Fields["items"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { return []int{1, 0}, nil }
+			e := New(s, nil)
+			r, patches := e.ExecuteIncremental(t.Context(), core.Request{Query: tc.query})
+			if len(r.Errors) != 1 || len(patches) != 0 || *r.HasNext || stops != tc.want || pulls != tc.want {
+				t.Fatalf("got %d pulls, %d stops, %d patches and %v errors, want %d pulls and stops, no patches and one error", pulls, stops, len(patches), r.Errors, tc.want)
+			}
+		})
+	}
+}

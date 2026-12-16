@@ -481,10 +481,8 @@ func isNullableGraphQLType(t schema.Type) bool {
 
 func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any) (*core.OrderedObject, []core.Error) {
 	arena := lookupPathArena(ctx)
-	collector := (*incrementalCollector)(nil)
-	if arena != nil {
-		collector = arena.collector
-	}
+	collector := arenaCollector(arena)
+	mark := collector.mark()
 
 	flat, defers, flatErrs := e.prepareSelections(arena, object, selections, fragments)
 	var errors []core.Error
@@ -510,6 +508,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 				if arena != nil && arena.batch != nil && e.queryConcurrency > 1 && len(path) == 0 {
 					nullRoot = true
 				} else {
+					collector.discardFrom(mark)
 					return nil, errors
 				}
 			}
@@ -520,6 +519,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 		data.Set(key, value)
 	}
 	if nullRoot {
+		collector.discardFrom(mark)
 		return nil, errors
 	}
 	return finalizeSelectionObject(data, errors)
@@ -695,8 +695,11 @@ func (e *Executor) completeObjectValue(ctx context.Context, object *schema.Objec
 	return data, errs
 }
 
-func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (any, []core.Error) {
+func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (result any, failures []core.Error) {
 	arena := lookupPathArena(ctx)
+	if collector := arenaCollector(arena); collector != nil {
+		defer collector.discardNullList(&result, len(collector.work))
+	}
 
 	raw := reflect.ValueOf(value)
 	if raw.Kind() == reflect.Pointer {

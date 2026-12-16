@@ -56,10 +56,6 @@ func (e *Executor) completeSequence(ctx context.Context, source schema.ListSourc
 	var errs []core.Error
 	path := work.path
 	arena := lookupPathArena(ctx)
-	mark := 0
-	if collector != nil {
-		mark = len(collector.work)
-	}
 	for collector == nil || len(items) < count {
 		if err := ctx.Err(); err != nil {
 			return nil, append(errs, newFieldError(err.Error(), path, core.Location{}))
@@ -72,12 +68,6 @@ func (e *Executor) completeSequence(ctx context.Context, source schema.ListSourc
 		item, failures := e.sequenceItem(ctx, work, value, err)
 		errs = append(errs, failures...)
 		if item == nil && e.propagates(ctx, work.itemType) {
-			if collector != nil {
-				abandoned := incrementalCollector{work: collector.work[mark:]}
-				abandoned.stopSequences()
-				clear(collector.work[mark:])
-				collector.work = collector.work[:mark]
-			}
 			return nil, errs
 		}
 		items = append(items, item)
@@ -122,8 +112,8 @@ func (cursor *sequenceCursor) advance(ctx context.Context, e *Executor, collecto
 	return patch
 }
 
-func (c *incrementalCollector) stopSequences() {
-	for _, work := range c.work {
+func (c *incrementalCollector) stopSequencesFrom(mark int) {
+	for _, work := range c.work[mark:] {
 		if cursor, ok := work.itemVal.(*sequenceCursor); ok {
 			cursor.release()
 		}
