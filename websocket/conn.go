@@ -422,26 +422,36 @@ func readPayloadLength(reader *bufio.Reader, indicator byte) (uint64, error) {
 // are serialised through the connection's mutex; the configured write
 // deadline (if any) protects against slow consumers.
 func (c *Conn) WriteText(payload []byte) error {
+	return c.writeText(payload, nil)
+}
+
+func (c *Conn) writeText(payload []byte, beforeWrite func() error) error {
 	if c.permessageDeflate {
 		if compressed, err := deflate(payload); err == nil {
-			return c.writeFrameOpts(OpcodeText, compressed, true)
+			return c.writeFrameOpts(OpcodeText, compressed, true, beforeWrite)
 		}
 		// Fall back to an uncompressed frame if compression fails.
 	}
-	return c.writeFrame(OpcodeText, payload)
+	return c.writeFrameOpts(OpcodeText, payload, false, beforeWrite)
 }
 
 func (c *Conn) writeFrame(opcode byte, payload []byte) error {
-	return c.writeFrameOpts(opcode, payload, false)
+	return c.writeFrameOpts(opcode, payload, false, nil)
 }
 
 // writeFrameOpts writes a single final frame, optionally setting the RSV1 bit
 // to mark a permessage-deflate compressed payload.
-func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
+func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool, beforeWrite func() error) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.isClosed() {
 		return errors.New("websocket connection is closed")
+	}
+	// Only check operation ownership once this frame has the next write slot.
+	if beforeWrite != nil {
+		if err := beforeWrite(); err != nil {
+			return err
+		}
 	}
 	if c.writeTimeout > 0 {
 		_ = c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
