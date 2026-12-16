@@ -53,8 +53,9 @@ type Config struct {
 	CheckOrigin func(r *http.Request) bool
 
 	// OnConnect is invoked when the first ConnectionInit message arrives.
-	// It receives the request-scoped context and the raw init payload
-	// (typically containing auth tokens). Implementations may either:
+	// Its context preserves request values and is canceled when the server
+	// closes the connection, even if OnConnect is still running. The raw
+	// init payload typically contains auth tokens. Implementations may either:
 	//
 	//  - Return a derived context (used as the parent for every
 	//    subscription on the connection) and an optional ack payload.
@@ -204,6 +205,12 @@ func (t *WebSocketTransport) Serve(w http.ResponseWriter, r *http.Request, execu
 	if err != nil {
 		return
 	}
+	// HTTP cancellation can follow hijacking. Keep the request values but
+	// bind the hook's lifetime to the socket before shutdown can see it.
+	connCtx := context.WithoutCancel(r.Context())
+	if t.config.OnConnect != nil {
+		connCtx, conn.cancelSession = context.WithCancel(connCtx)
+	}
 	defer conn.Close()
 
 	if !t.register(conn) {
@@ -211,19 +218,6 @@ func (t *WebSocketTransport) Serve(w http.ResponseWriter, r *http.Request, execu
 		return
 	}
 	defer t.unregister(conn)
-
-	// The dispatcher derives its own context for subscription resolvers so
-	// they remain alive for the duration of the WebSocket session. Net-level
-	// disconnect (TCP close, read timeout, etc.) makes ReadMessage fail and
-	// the dispatcher's deferred cleanup cancels every in-flight subscription.
-	//
-	// We detach from r.Context()'s cancellation (Go's HTTP server may cancel
-	// the request context immediately after the connection is hijacked,
-	// which would falsely terminate every long-lived subscription) but keep
-	// its Values so middleware-propagated data (session, auth, request IDs)
-	// reaches OnConnect and the dispatcher.
-	connCtx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
-	defer cancel()
 
 	if conn.Subprotocol() != Subprotocol {
 		conn.SendClose(closeUnsupported, "subprotocol not supported")

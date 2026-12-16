@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/flate"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -91,13 +93,10 @@ type Conn struct {
 	// during the handshake; data frames are then compressed per message.
 	permessageDeflate bool
 
-	writeMu  sync.Mutex
-	closedMu sync.Mutex
-	closed   bool
+	writeMu sync.Mutex
+	closed  atomic.Bool
 
-	// continuation tracks the in-flight fragmented data message. It is set
-	// by the first non-FIN data frame and cleared by the FIN continuation.
-	continuation byte
+	cancelSession context.CancelFunc
 }
 
 // IsUpgrade reports whether r is a well-formed WebSocket upgrade request.
@@ -490,15 +489,13 @@ func (c *Conn) SendClose(code uint16, reason string) {
 }
 
 func (c *Conn) markClosed() {
-	c.closedMu.Lock()
-	defer c.closedMu.Unlock()
-	c.closed = true
+	if !c.closed.Swap(true) && c.cancelSession != nil {
+		c.cancelSession()
+	}
 }
 
 func (c *Conn) isClosed() bool {
-	c.closedMu.Lock()
-	defer c.closedMu.Unlock()
-	return c.closed
+	return c.closed.Load()
 }
 
 // Close terminates the underlying network connection.
