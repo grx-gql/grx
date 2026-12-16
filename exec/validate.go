@@ -12,6 +12,14 @@ import (
 // ValidateDocument validates every operation in the executable document.
 // The selected operation is retained in the signature for executor compatibility.
 func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []validationError {
+	return validationOptions{}.validateDocument(s, bundle)
+}
+
+type validationOptions struct {
+	hideSuggestions bool
+}
+
+func (opts validationOptions) validateDocument(s *schema.Schema, bundle documentBundle) []validationError {
 	if s == nil {
 		return nil
 	}
@@ -50,6 +58,11 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 	for name, fragment := range bundle.fragments {
 		if !usedFragments[name] {
 			errs = append(errs, newValidationError(locationForOffset(bundle.source, fragment.NameOffset), `Fragment "%s" is never used.`, name))
+		}
+	}
+	if opts.hideSuggestions {
+		for i := range errs {
+			errs[i].selectionHint = ""
 		}
 	}
 	return errs
@@ -258,10 +271,12 @@ func validateField(
 	}
 
 	if len(sel.Selections) == 0 {
-		errs = append(errs, newValidationError(sel.Location,
-			`Field "%s" of type "%s" must have a selection of subfields. Did you mean "%s { ... }"?`,
-			sel.responseKey(), typeString(fieldType), sel.responseKey()))
-		return errs
+		name := sel.responseKey()
+		return append(errs, validationError{
+			message:       `Field "` + name + `" of type "` + typeString(fieldType) + `" must have a selection of subfields.`,
+			selectionHint: name,
+			locations:     []core.Location{sel.Location},
+		})
 	}
 
 	childParent := innerNamedType(fieldType)
@@ -774,4 +789,3 @@ func typeString(t schema.Type) string {
 	}
 	return t.Name()
 }
-
