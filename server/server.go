@@ -70,6 +70,9 @@ type Config struct {
 	// GraphQL request handled by the built-in transports.
 	RequestTimeout time.Duration
 
+	// ExperimentalFragmentArguments enables scoped fragment parameters and spread arguments.
+	ExperimentalFragmentArguments bool
+
 	// DisableIntrospection rejects __schema / __type introspection documents.
 	DisableIntrospection bool
 
@@ -210,6 +213,9 @@ func New(config Config) (*Server, error) {
 	}
 
 	var execOpts []exec.ExecutorOption
+	if config.ExperimentalFragmentArguments {
+		execOpts = append(execOpts, exec.WithExperimentalFragmentArguments())
+	}
 	if config.DisableIntrospection {
 		execOpts = append(execOpts, exec.WithDisableIntrospection())
 	}

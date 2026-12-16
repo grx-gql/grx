@@ -17,9 +17,20 @@ func (e *Executor) HasIncrementalDirectives(req core.Request) bool {
 	if err != nil {
 		return false
 	}
-	doc, err := selectOperation(bundle, req.OperationName)
+	doc, err := selectOperationDefinition(bundle, req.OperationName)
 	if err != nil {
 		return false
+	}
+	if doc.parameterized {
+		if len(ValidateDocument(e.Schema, bundle, doc)) != 0 {
+			return false
+		}
+		doc, err = coerceOperationVariables(e.Schema, doc, req.Variables)
+		if err != nil {
+			return false
+		}
+	} else {
+		doc = bindSelectedOperation(bundle, doc)
 	}
 	return selectionsUseIncremental(doc.Selections, doc.Fragments, map[string]bool{})
 }

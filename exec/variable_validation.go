@@ -7,6 +7,7 @@ import (
 )
 
 type variableScope struct {
+	globals     *variableScope
 	Types       map[string]string
 	Definitions map[string]variableDefinition
 }

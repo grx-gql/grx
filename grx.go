@@ -207,3 +207,8 @@ func WithSchemaSDLPath(path string) Option {
 		c.SchemaSDLPath = path
 	}
 }
+
+// WithExperimentalFragmentArguments enables scoped fragment parameters and spread arguments.
+func WithExperimentalFragmentArguments() Option {
+	return func(c *server.Config) { c.ExperimentalFragmentArguments = true }
+}

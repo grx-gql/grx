@@ -36,6 +36,7 @@ var ErrSubscriptionOperation = errors.New("subscription operations must use the 
 type Executor struct {
 	Schema               *schema.Schema
 	Plugins              []plugins.Plugin
+	fragmentArguments    bool
 	disableIntrospection bool
 	maxSelectionDepth    int
 	maxSelectionCount    int

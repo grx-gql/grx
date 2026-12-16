@@ -45,7 +45,19 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 		if op.Kind == operationSubscription {
 			errs = append(errs, validateSubscriptionRoot(op, root)...)
 		}
-		errs = append(errs, validateSelections(s, root, op.Selections, bundle.fragments, usedFragments, nil, root.Name(), variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
+		scope := variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions}
+		if op.parameterized {
+			scope.globals = &variableScope{Types: scope.Types, Definitions: scope.Definitions}
+		}
+		errs = append(errs, validateSelections(s, root, op.Selections, bundle.fragments, usedFragments, nil, root.Name(), scope)...)
+		if op.parameterized && len(errs) == 0 {
+			expanded, err := expandFragments(op, nil)
+			if err != nil {
+				errs = append(errs, newValidationError(op.Location, "%s", err))
+			} else {
+				errs = append(errs, validateExpandedMerges(s, root, expanded.Selections)...)
+			}
+		}
 	}
 	for name, fragment := range bundle.fragments {
 		if !usedFragments[name] {
@@ -92,6 +104,9 @@ func validateLoneAnonymousOperation(bundle documentBundle) []validationError {
 func validateFragmentDefinitions(s *schema.Schema, fragments map[string]*fragmentDef) []validationError {
 	var errs []validationError
 	for _, fd := range fragments {
+		if fd.Parameters != nil {
+			errs = append(errs, validateFragmentParameters(s, fd)...)
+		}
 		loc := core.Location{Line: 1, Column: 1}
 		typeValue, ok := s.Types[fd.TypeCondition]
 		if !ok {
@@ -118,7 +133,9 @@ func validateSelections(
 	variables variableScope,
 ) []validationError {
 	var errs []validationError
-	errs = append(errs, validateFieldMergeConflicts(s, parent, selections, fragments)...)
+	if variables.globals == nil {
+		errs = append(errs, validateFieldMergeConflicts(s, parent, selections, fragments)...)
+	}
 
 	for _, sel := range selections {
 		switch {
@@ -171,6 +188,10 @@ func validateFragmentSpread(
 		return append(errs, newValidationError(sel.Location, `Fragment cannot be spread here as objects of type "%s" can never be of type "%s".`, parentTypeName, fd.TypeCondition))
 	}
 
+	if variables.globals != nil {
+		errs = append(errs, validateSpreadArguments(s, sel, fd, variables)...)
+		variables = fragmentVariables(fd, variables.globals)
+	}
 	nextStack := append(append([]string{}, spreadStack...), name)
 	errs = append(errs, validateSelections(s, condType, fd.Selections, fragments, usedFragments, nextStack, fd.TypeCondition, variables)...)
 	return errs
@@ -325,7 +346,16 @@ func validateVariables(op document, fragments map[string]*fragmentDef, reachable
 	}
 	checkUses(op.VariableUses)
 	for name := range reachable {
-		checkUses(fragments[name].VariableUses)
+		fd := fragments[name]
+		if fd.Parameters == nil {
+			checkUses(fd.VariableUses)
+			continue
+		}
+		for _, use := range fd.VariableUses {
+			if _, local := fd.Parameters.VariableTypes[use.Name]; !local {
+				checkUses([]variableUse{use})
+			}
+		}
 	}
 	for name, used := range declared {
 		if !used {
@@ -774,4 +804,3 @@ func typeString(t schema.Type) string {
 	}
 	return t.Name()
 }
-

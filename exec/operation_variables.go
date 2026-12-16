@@ -9,7 +9,7 @@ import (
 // coerceOperationVariables checks the selected operation before any resolver
 // runs. References carry their coerced state through argument completion.
 func coerceOperationVariables(s *schema.Schema, doc document, provided map[string]any) (document, error) {
-	if len(doc.Variables) == 0 {
+	if len(doc.Variables) == 0 && !doc.parameterized {
 		return doc, nil
 	}
 	values := make(map[string]any, len(doc.Variables))
@@ -36,6 +36,9 @@ func coerceOperationVariables(s *schema.Schema, doc document, provided map[strin
 			return document{}, newValidationError(definition.Location, `Variable "$%s" of type "%s": expected non-null %s`, name, typeReference, typeReference)
 		}
 		values[name] = variableRef{Name: name, Value: value, HasValue: true, Coerced: true}
+	}
+	if doc.parameterized {
+		return expandFragments(doc, values)
 	}
 	return bindOperationVariables(doc, values), nil
 }
