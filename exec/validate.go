@@ -95,15 +95,13 @@ func validateFragmentDefinitions(s *schema.Schema, bundle documentBundle) []vali
 	var errs []validationError
 	for _, fd := range bundle.fragments {
 		typeValue, ok := s.Types[fd.TypeCondition]
-		if ok && isCompositeType(typeValue) {
+		if !ok {
+			errs = append(errs, newValidationError(locationForOffset(bundle.source, fd.NameOffset),
+				`Unknown type "%s".`, fd.TypeCondition))
 			continue
 		}
-		loc := locationForOffset(bundle.source, fd.NameOffset)
-		if !ok {
-			errs = append(errs, newValidationError(loc,
-				`Unknown type "%s".`, fd.TypeCondition))
-		} else {
-			errs = append(errs, newValidationError(loc,
+		if !isCompositeType(typeValue) {
+			errs = append(errs, newValidationError(locationForOffset(bundle.source, fd.NameOffset),
 				`Fragment "%s" cannot condition on non composite type "%s".`, fd.Name, fd.TypeCondition))
 		}
 	}
