@@ -53,11 +53,16 @@ func (opts validationOptions) validateDocument(s *schema.Schema, bundle document
 		if op.Kind == operationSubscription {
 			errs = append(errs, validateSubscriptionRoot(op, root)...)
 		}
-		errs = append(errs, opts.validateSelections(s, root, op.Selections, bundle.fragments, usedFragments, nil, root.Name(), variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
+		errs = append(errs, validateSelections(s, root, op.Selections, bundle.fragments, usedFragments, nil, root.Name(), variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
 	}
 	for name, fragment := range bundle.fragments {
 		if !usedFragments[name] {
 			errs = append(errs, newValidationError(locationForOffset(bundle.source, fragment.NameOffset), `Fragment "%s" is never used.`, name))
+		}
+	}
+	if opts.hideSuggestions {
+		for i := range errs {
+			errs[i].selectionHint = ""
 		}
 	}
 	return errs
@@ -115,7 +120,7 @@ func validateFragmentDefinitions(s *schema.Schema, fragments map[string]*fragmen
 	return errs
 }
 
-func (opts validationOptions) validateSelections(
+func validateSelections(
 	s *schema.Schema,
 	parent schema.Type,
 	selections []selection,
@@ -131,11 +136,11 @@ func (opts validationOptions) validateSelections(
 	for _, sel := range selections {
 		switch {
 		case sel.isFragmentSpread():
-			errs = append(errs, opts.validateFragmentSpread(s, parent, sel, fragments, usedFragments, spreadStack, parentTypeName, variables)...)
+			errs = append(errs, validateFragmentSpread(s, parent, sel, fragments, usedFragments, spreadStack, parentTypeName, variables)...)
 		case sel.isInlineFragment():
-			errs = append(errs, opts.validateInlineFragment(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
+			errs = append(errs, validateInlineFragment(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
 		case sel.isField():
-			errs = append(errs, opts.validateField(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
+			errs = append(errs, validateField(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
 		default:
 			errs = append(errs, newValidationError(sel.Location, "Invalid selection."))
 		}
@@ -144,7 +149,7 @@ func (opts validationOptions) validateSelections(
 	return errs
 }
 
-func (opts validationOptions) validateFragmentSpread(
+func validateFragmentSpread(
 	s *schema.Schema,
 	parent schema.Type,
 	sel selection,
@@ -180,11 +185,11 @@ func (opts validationOptions) validateFragmentSpread(
 	}
 
 	nextStack := append(append([]string{}, spreadStack...), name)
-	errs = append(errs, opts.validateSelections(s, condType, fd.Selections, fragments, usedFragments, nextStack, fd.TypeCondition, variables)...)
+	errs = append(errs, validateSelections(s, condType, fd.Selections, fragments, usedFragments, nextStack, fd.TypeCondition, variables)...)
 	return errs
 }
 
-func (opts validationOptions) validateInlineFragment(
+func validateInlineFragment(
 	s *schema.Schema,
 	parent schema.Type,
 	sel selection,
@@ -201,7 +206,7 @@ func (opts validationOptions) validateInlineFragment(
 		if parent == nil {
 			return errs
 		}
-		return append(errs, opts.validateSelections(s, parent, sel.Selections, fragments, usedFragments, spreadStack, parent.Name(), variables)...)
+		return append(errs, validateSelections(s, parent, sel.Selections, fragments, usedFragments, spreadStack, parent.Name(), variables)...)
 	}
 
 	typeValue, ok := s.Types[cond]
@@ -218,10 +223,10 @@ func (opts validationOptions) validateInlineFragment(
 			parent.Name(), cond))
 	}
 
-	return append(errs, opts.validateSelections(s, typeValue, sel.Selections, fragments, usedFragments, spreadStack, cond, variables)...)
+	return append(errs, validateSelections(s, typeValue, sel.Selections, fragments, usedFragments, spreadStack, cond, variables)...)
 }
 
-func (opts validationOptions) validateField(
+func validateField(
 	s *schema.Schema,
 	parent schema.Type,
 	sel selection,
@@ -266,16 +271,16 @@ func (opts validationOptions) validateField(
 	}
 
 	if len(sel.Selections) == 0 {
-		const message = `Field "%s" of type "%s" must have a selection of subfields.`
-		if opts.hideSuggestions {
-			return append(errs, newValidationError(sel.Location, message, sel.responseKey(), typeString(fieldType)))
-		}
-		return append(errs, newValidationError(sel.Location, message+` Did you mean "%s { ... }"?`,
-			sel.responseKey(), typeString(fieldType), sel.responseKey()))
+		name := sel.responseKey()
+		return append(errs, validationError{
+			message:       `Field "` + name + `" of type "` + typeString(fieldType) + `" must have a selection of subfields.`,
+			selectionHint: name,
+			locations:     []core.Location{sel.Location},
+		})
 	}
 
 	childParent := innerNamedType(fieldType)
-	errs = append(errs, opts.validateSelections(s, childParent, sel.Selections, fragments, usedFragments, spreadStack, typeString(fieldType), variables)...)
+	errs = append(errs, validateSelections(s, childParent, sel.Selections, fragments, usedFragments, spreadStack, typeString(fieldType), variables)...)
 	return errs
 }
 
