@@ -694,10 +694,11 @@ func (e *Executor) completeObjectValue(ctx context.Context, object *schema.Objec
 	return data, errs
 }
 
-func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (any, []core.Error) {
+func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (result any, failures []core.Error) {
 	arena := lookupPathArena(ctx)
-	collector := arenaCollector(arena)
-	mark := collector.mark()
+	if collector := arenaCollector(arena); collector != nil {
+		defer collector.discardNullList(&result, len(collector.work))
+	}
 
 	raw := reflect.ValueOf(value)
 	if raw.Kind() == reflect.Pointer {
@@ -724,7 +725,6 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 				itemPath := extendAppendedPath(arena, path, index)
 				if raw.Index(index).IsNil() {
 					if !isNullableGraphQLType(itemType) {
-						collector.discardFrom(mark)
 						return nil, append(errors, newFieldError("non-null field resolved to null", itemPath, core.Location{}))
 					}
 					continue
@@ -734,7 +734,6 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 				if len(itemErrors) > 0 {
 					errors = append(errors, itemErrors...)
 					if item == nil && !isNullableGraphQLType(itemType) {
-						collector.discardFrom(mark)
 						return nil, errors
 					}
 				}
@@ -755,7 +754,6 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 		if len(itemErrors) > 0 {
 			errors = append(errors, itemErrors...)
 			if item == nil && !isNullableGraphQLType(itemType) {
-				collector.discardFrom(mark)
 				return nil, errors
 			}
 		}

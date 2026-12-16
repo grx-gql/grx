@@ -65,6 +65,12 @@ func (c *incrementalCollector) mark() int {
 	return len(c.work)
 }
 
+func (c *incrementalCollector) discardNullList(result *any, mark int) {
+	if *result == nil {
+		c.discardFrom(mark)
+	}
+}
+
 // Completion appends child work in order. A null parent invalidates just the
 // suffix queued since its completion started.
 func (c *incrementalCollector) discardFrom(mark int) {
@@ -146,8 +152,11 @@ func listItemType(t schema.Type) (schema.Type, bool) {
 // completeListStreamed completes the first initialCount items of a @stream'd
 // list inline and registers each remaining item with the collector for delivery
 // as a subsequent incremental payload.
-func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any, initialCount int, label string, collector *incrementalCollector) (any, []core.Error) {
+func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any, initialCount int, label string, collector *incrementalCollector) (result any, failures []core.Error) {
 	arena := lookupPathArena(ctx)
+	if collector != nil {
+		defer collector.discardNullList(&result, len(collector.work))
+	}
 	raw := reflect.ValueOf(value)
 	if raw.Kind() == reflect.Pointer {
 		raw = raw.Elem()
@@ -162,7 +171,6 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		initialCount = n
 	}
 
-	mark := collector.mark()
 	items := make([]any, 0, initialCount)
 	var errs []core.Error
 	for index := 0; index < initialCount; index++ {
@@ -172,7 +180,6 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		if len(itemErrors) > 0 {
 			errs = append(errs, itemErrors...)
 			if item == nil && !isNullableGraphQLType(itemType) {
-				collector.discardFrom(mark)
 				return nil, errs
 			}
 		}
