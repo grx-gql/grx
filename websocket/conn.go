@@ -479,9 +479,39 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 	return nil
 }
 
+// RFC 6455 §5.5 reserves two of the 125 control payload bytes for the
+// status code. Keep the longest valid UTF-8 prefix within the remaining space.
+func sanitizeReason(reason string) string {
+	const limit = 123
+	if len(reason) > limit {
+		reason = reason[:limit]
+		// Avoid a second scan when the byte limit splits a character.
+		start := limit - 1
+		for start > 0 && !utf8.RuneStart(reason[start]) {
+			start--
+		}
+		if !utf8.FullRuneInString(reason[start:]) {
+			reason = reason[:start]
+		}
+	}
+	if utf8.ValidString(reason) {
+		return reason
+	}
+	for i := 0; i < len(reason); {
+		r, size := utf8.DecodeRuneInString(reason[i:])
+		if r == utf8.RuneError && size == 1 {
+			return reason[:i]
+		}
+		i += size
+	}
+	return reason
+}
+
 // SendClose sends a WebSocket close frame with the given code and reason and
-// marks the connection as closed for further writes.
+// marks the connection as closed for further writes. The reason is limited
+// to a valid UTF-8 prefix of at most 123 bytes.
 func (c *Conn) SendClose(code uint16, reason string) {
+	reason = sanitizeReason(reason)
 	body := make([]byte, 2+len(reason))
 	binary.BigEndian.PutUint16(body, code)
 	copy(body[2:], reason)
