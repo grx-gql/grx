@@ -154,6 +154,17 @@ type Enum struct {
 	Directives  []AppliedDirective
 }
 
+// WithStringValues returns a copy that uses each declared name as its Go
+// value. Call it after assembling all enum definitions and extensions.
+func (e Enum) WithStringValues() Enum {
+	e.valueByName = make(map[string]any, len(e.Values))
+	e.nameByValue = nil
+	for _, value := range e.Values {
+		e.valueByName[value.Name] = value.Name
+	}
+	return e
+}
+
 // Name returns the enum type name.
 func (e *Enum) Name() string {
 	return e.TypeName
@@ -183,7 +194,11 @@ func (e *Enum) Parse(input any) (any, error) {
 // Serialize converts a Go enum value into its GraphQL enum name.
 func (e *Enum) Serialize(value any) (any, error) {
 	for {
-		if name, ok := e.nameByValue[enumValueKey(value)]; ok {
+		if e.nameByValue == nil {
+			if _, ok := value.(string); ok {
+				return e.Parse(value)
+			}
+		} else if name, ok := e.nameByValue[enumValueKey(value)]; ok {
 			return name, nil
 		}
 		ptr := reflect.ValueOf(value)

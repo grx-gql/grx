@@ -70,12 +70,6 @@ func TestOperationVariableNestedInputCoercion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registered, err := schema.Build(schema.Config{Query: introQuery{}, Enums: []schema.EnumConfig{{Name: "Color", Type: operationColor(""), Values: []schema.EnumValueConfig{{Name: "RED", Value: "RED"}, {Name: "BLUE", Value: "BLUE"}}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.Types["Color"] = registered.Types["Color"]
-	s.Types["Input"].(*schema.InputObject).Fields["values"].Type = &schema.List{OfType: &schema.NonNull{OfType: s.Types["Color"]}}
 	calls := 0
 	s.Query.Fields["take"].Resolver = func(_ context.Context, p schema.ResolveParams) (any, error) {
 		calls++

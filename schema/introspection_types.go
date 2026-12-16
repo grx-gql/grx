@@ -76,11 +76,10 @@ func introspectionDeprecatedField(name string, fieldType Type, boolean Type) *Fi
 }
 
 func introspectionEnum(name string, names []string) *Enum {
-	result := &Enum{TypeName: name, Values: make([]EnumValue, len(names)), valueByName: make(map[string]any, len(names)), nameByValue: make(map[any]string, len(names))}
+	result := Enum{TypeName: name, Values: make([]EnumValue, len(names))}
 	for index, value := range names {
 		result.Values[index] = EnumValue{Name: value}
-		result.valueByName[value] = value
-		result.nameByValue[enumValueKey(value)] = value
 	}
-	return result
+	result = result.WithStringValues()
+	return &result
 }

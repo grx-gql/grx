@@ -765,8 +765,12 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 	// Determine query/mutation/subscription roots.
 	s := &schema.Schema{Types: types, DirectiveDefinitions: dirDefs}
 
-	// First check for explicit schema definition.
+	// Finalize enum lookups after extensions and check for explicit roots.
 	for _, def := range defs {
+		if def.kind == "enum" && !def.isExtend {
+			enum := types[def.name].(*schema.Enum)
+			*enum = enum.WithStringValues()
+		}
 		if def.kind == "schema" {
 			s.Directives = append(s.Directives, appliedSDLDirectives(def.directives)...)
 			if def.schemaQuery != "" {
