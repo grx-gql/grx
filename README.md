@@ -81,17 +81,18 @@ go run ./examples/sse             # SSE-only subscriptions, no WebSocket
 go run ./examples/auth            # bearer auth, context identity, field authorizer
 ```
 
-Tagged **[Go module](https://go.dev/doc/modules/publishing)** releases (no binaries). The nested **`redis`** module is **not** in release-please — tag **`redis/v*`** yourself (the same workflow warms **`proxy.golang.org`** for those tags).
+GRX ships as a [Go module](https://go.dev/doc/modules/publishing). The
+`pubsub/redis` backend has a [separate release process](./CONTRIBUTING.md#releases).
 
 ### Pub/Sub API migration
 
 The current pub/sub API is byte-oriented and backend-neutral. Import
 `github.com/grx-gql/grx/pubsub` for the `PubSub` contract,
 `github.com/grx-gql/grx/pubsub/memory` for the in-process backend, or
-`github.com/grx-gql/grx/pubsub/redis` for the separate Redis module. The former
-the former legacy pub/sub package paths, typed wrapper, codecs, and filters
-are no longer part of the public API; encode domain values in
-resolvers before publishing and decode them after subscribing.
+`github.com/grx-gql/grx/pubsub/redis` for the Redis backend. The old pub/sub
+package paths, typed wrapper, codecs, and filters are no longer part of the
+public API. Encode domain values in resolvers before publishing and decode
+them after subscribing.
 
 There are also examples for directives, enums, interfaces and unions, custom scalars and file uploads.
 
