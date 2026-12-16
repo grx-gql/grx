@@ -116,10 +116,13 @@ func formatSDLLiteral(value any, typ Type) (string, bool) {
 			return formatSDLList(t.OfType, raw.Len(), func(i int) any { return raw.Index(i).Interface() })
 		}
 	case *Enum:
-		if name, ok := value.(string); ok {
-			return name, true
+		// A registered string may be the backing value of another member.
+		if t.nameByValue != nil {
+			if name, ok := t.nameByValue[enumValueKey(value)]; ok {
+				return name, true
+			}
 		}
-		name, ok := t.nameByValue[enumValueKey(value)]
+		name, ok := value.(string)
 		return name, ok
 	}
 	switch value := value.(type) {
