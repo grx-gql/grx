@@ -10,6 +10,15 @@ Published versions use section titles that match
 headings such as **`### ✨ Added`**, **`### 🐛 Fixed`**, **`### 📚 Documentation`**, … —
 see **`release-please-config.json`**). This file **`CHANGELOG.md`** is the changelog; browse it **[on GitHub](https://github.com/grx-gql/grx/blob/main/CHANGELOG.md)** (the docs site no longer duplicates it).
 
+## [0.9.2](https://github.com/grx-gql/grx/compare/v0.9.1...v0.9.2) (2026-12-16)
+
+
+### 🐛 Fixed
+
+* **exec:** reject typed nil subscription channels before streaming ([#176](https://github.com/grx-gql/grx/issues/176)) ([017467d](https://github.com/grx-gql/grx/commit/017467d0e8de33c9c3e70c6745c08dd5cb6c6381))
+* **http:** stop dispatching canceled requests and batch operations ([#164](https://github.com/grx-gql/grx/issues/164)) ([67cc27e](https://github.com/grx-gql/grx/commit/67cc27ed974d250cff967c0528a0da636d9c30e5))
+* **redis:** resolve the root module for external consumers ([#233](https://github.com/grx-gql/grx/issues/233)) ([407ef84](https://github.com/grx-gql/grx/commit/407ef84882024ffc3ea91e0720813f2506bc15ef))
+
 ## [0.9.1](https://github.com/grx-gql/grx/compare/v0.9.0...v0.9.1) (2026-12-16)
 
 
