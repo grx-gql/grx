@@ -196,12 +196,12 @@ func coerceIntInput(raw any) (any, error) {
 func coerceFloatInput(raw any) (any, error) {
 	switch value := raw.(type) {
 	case float32:
-		return float64(value), nil
+		return widenFloat32(value)
 	case float64:
-		if math.IsNaN(value) || math.IsInf(value, 0) {
-			return nil, fmt.Errorf("Float value must be finite")
+		if !isFiniteFloat(value) {
+			return nil, errNonFiniteFloat
 		}
-		return value, nil
+		return raw, nil
 	case int, int8, int16, int32, int64:
 		return float64(reflect.ValueOf(raw).Int()), nil
 	case uint, uint8, uint16, uint32:
