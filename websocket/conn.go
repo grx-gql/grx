@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/flate"
+	"context"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/binary"
@@ -95,9 +96,7 @@ type Conn struct {
 	writeMu sync.Mutex
 	closed  atomic.Bool
 
-	// continuation tracks the in-flight fragmented data message. It is set
-	// by the first non-FIN data frame and cleared by the FIN continuation.
-	continuation byte
+	cancelSession context.CancelFunc
 }
 
 // IsUpgrade reports whether r is a well-formed WebSocket upgrade request.
@@ -490,7 +489,9 @@ func (c *Conn) SendClose(code uint16, reason string) {
 }
 
 func (c *Conn) markClosed() {
-	c.closed.Store(true)
+	if !c.closed.Swap(true) && c.cancelSession != nil {
+		c.cancelSession()
+	}
 }
 
 func (c *Conn) isClosed() bool {
