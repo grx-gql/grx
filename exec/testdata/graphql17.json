@@ -553,5 +553,309 @@
                 ]
             }
         ]
+    },
+    {
+        "source": "{user{id} ... @defer {user{name}} ... @defer {user{name}}}",
+        "frames": [
+            {
+                "data": {
+                    "user": {
+                        "id": 1
+                    }
+                },
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    },
+                    {
+                        "id": "1",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "name": "one"
+                        },
+                        "subPath": [
+                            "user"
+                        ]
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{... @defer {user{name}} ... @defer {user{id}}}",
+        "frames": [
+            {
+                "data": {},
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    },
+                    {
+                        "id": "1",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "user": {}
+                        }
+                    },
+                    {
+                        "id": "0",
+                        "data": {
+                            "name": "one"
+                        },
+                        "subPath": [
+                            "user"
+                        ]
+                    },
+                    {
+                        "id": "1",
+                        "data": {
+                            "id": 1
+                        },
+                        "subPath": [
+                            "user"
+                        ]
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{... @defer {slow} ... @defer {slow}}",
+        "frames": [
+            {
+                "data": {},
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    },
+                    {
+                        "id": "1",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "slow": 42
+                        }
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{... @defer {users{id}} ... @defer {users{name}}}",
+        "frames": [
+            {
+                "data": {},
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    },
+                    {
+                        "id": "1",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "users": [
+                                {}
+                            ]
+                        }
+                    },
+                    {
+                        "id": "0",
+                        "data": {
+                            "id": 1
+                        },
+                        "subPath": [
+                            "users",
+                            0
+                        ]
+                    },
+                    {
+                        "id": "1",
+                        "data": {
+                            "name": "one"
+                        },
+                        "subPath": [
+                            "users",
+                            0
+                        ]
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{user{id} ... @defer {user{name}} ... @defer {user{x:name}}}",
+        "frames": [
+            {
+                "data": {
+                    "user": {
+                        "id": 1
+                    }
+                },
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    },
+                    {
+                        "id": "1",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "name": "one"
+                        },
+                        "subPath": [
+                            "user"
+                        ]
+                    },
+                    {
+                        "id": "1",
+                        "data": {
+                            "x": "one"
+                        },
+                        "subPath": [
+                            "user"
+                        ]
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{user{id} ... @defer {user{name}} ... @defer {user{name} slow}}",
+        "frames": [
+            {
+                "data": {
+                    "user": {
+                        "id": 1
+                    }
+                },
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    },
+                    {
+                        "id": "1",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "name": "one"
+                        },
+                        "subPath": [
+                            "user"
+                        ]
+                    },
+                    {
+                        "id": "1",
+                        "data": {
+                            "slow": 42
+                        }
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
     }
 ]

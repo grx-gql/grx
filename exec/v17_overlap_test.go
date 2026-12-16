@@ -189,3 +189,126 @@ func TestV17RetainedStreamPaths(t *testing.T) {
 		t.Fatal(failures)
 	}
 }
+
+func BenchmarkV17SiblingGroups(b *testing.B) {
+	e := protocolExecutor(b, nil)
+	req := core.Request{Query: "{... @defer{users{name}} ... @defer{users{id}}}"}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := e.ExecuteIncrementalV17(b.Context(), req, func(core.InitialV17) error { return nil }, func(core.SubsequentV17) error { return nil }); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestV17SiblingFailureKeepsSharedSource(t *testing.T) {
+	for _, failBoth := range []bool{false, true} {
+		e := protocolExecutor(t, nil)
+		fields := e.Schema.Types["User"].(*schema.Object).Fields
+		name := fields["name"]
+		name.Type = &schema.NonNull{OfType: name.Type}
+		names, users := 0, 0
+		name.Resolver = func(_ context.Context, p schema.ResolveParams) (any, error) {
+			names++
+			if p.Source == 2 {
+				return nil, errors.New("bad name")
+			}
+			return "one", nil
+		}
+		e.Schema.Query.Fields["users"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { users++; return []int{1, 2, 3}, nil }
+		other := "id"
+		if failBoth {
+			other = "name"
+		}
+		q := core.Request{Query: "{... @defer {users{name}} ... @defer{users{" + other + "}}}"}
+		var patches []core.PatchV17
+		var completed []core.CompletedV17
+		err := e.ExecuteIncrementalV17(t.Context(), q, func(r core.InitialV17) error {
+			if len(r.Pending) != 2 || users != 0 {
+				t.Fatal(r, users)
+			}
+			return nil
+		}, func(f core.SubsequentV17) error {
+			patches = append(patches, f.Incremental...)
+			completed = append(completed, f.Completed...)
+			return nil
+		})
+		if err != nil || users != 1 || names != 2 || len(completed) != 2 {
+			t.Fatal(err, users, names, completed)
+		}
+		for i, c := range completed {
+			if i == 1 && !failBoth {
+				if len(c.Errors) != 0 {
+					t.Fatal(c)
+				}
+				continue
+			}
+			if len(c.Errors) != 1 || !reflect.DeepEqual(c.Errors[0].Path, []any{"users", 1, "name"}) {
+				t.Fatal(c)
+			}
+		}
+		if failBoth {
+			if len(patches) != 0 {
+				t.Fatal(patches)
+			}
+		} else if len(patches) != 4 || patches[0].ID != "1" || roadmapAuditJSON(t, patches[0].Data) != `{"users":[{},{},{}]}` {
+			t.Fatal(patches)
+		}
+	}
+}
+
+func TestV17SiblingOnlyNestedStreamsAreDiscarded(t *testing.T) {
+	e := protocolExecutor(t, []any{1, 2, 3})
+	e.Schema.Query.Fields["slow"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { return nil, errors.New("failed") }
+	req := core.Request{Query: "{... @defer{numbers @stream(initialCount:1) a:slow} ... @defer{numbers @stream(initialCount:1) b:slow}}"}
+	var completed int
+	err := e.ExecuteIncrementalV17(t.Context(), req, func(r core.InitialV17) error {
+		if len(r.Pending) != 2 {
+			t.Fatal(r)
+		}
+		return nil
+	}, func(f core.SubsequentV17) error {
+		if len(f.Pending)+len(f.Incremental) != 0 {
+			t.Fatalf("unannounced work %+v", f)
+		}
+		for _, c := range f.Completed {
+			if len(c.Errors) != 1 {
+				t.Fatal(c)
+			}
+			completed++
+		}
+		return nil
+	})
+	if err != nil || completed != 2 {
+		t.Fatal(err, completed)
+	}
+}
+
+func TestV17SiblingNullParent(t *testing.T) {
+	e := protocolExecutor(t, nil)
+	obj := e.Schema.Types["User"].(*schema.Object)
+	e.Schema.Query.Fields["users"].Type = &schema.List{OfType: obj}
+	e.Schema.Query.Fields["users"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { return []int{1, 2}, nil }
+	obj.Fields["id"].Type = &schema.NonNull{OfType: obj.Fields["id"].Type}
+	obj.Fields["id"].Resolver = func(_ context.Context, p schema.ResolveParams) (any, error) {
+		if p.Source == 1 {
+			return nil, nil
+		}
+		return p.Source, nil
+	}
+	var seen []int
+	obj.Fields["name"].Resolver = func(_ context.Context, p schema.ResolveParams) (any, error) {
+		seen = append(seen, p.Source.(int))
+		return "ok", nil
+	}
+	req := core.Request{Query: "{users{id} ... @defer{users{name}} ... @defer{users{name}}}"}
+	err := e.ExecuteIncrementalV17(t.Context(), req, func(r core.InitialV17) error {
+		if len(r.Pending) != 2 || len(r.Errors) != 1 {
+			t.Fatal(r)
+		}
+		return nil
+	}, func(f core.SubsequentV17) error { return nil })
+	if err != nil || !reflect.DeepEqual(seen, []int{2}) {
+		t.Fatal(err, seen)
+	}
+}

@@ -10,11 +10,12 @@ import (
 // One fragment may produce patches at several paths, all sharing the ID
 // announced at the original parent. Only delivered parents count.
 type v17Scope struct {
-	slot  int
-	path  []any
-	label string
-	id    string
-	extra []*incrementalWork
+	shared []*v17Shared
+	slot   int
+	path   []any
+	label  string
+	id     string
+	extra  []*incrementalWork
 }
 
 type v17Projection struct {
@@ -25,12 +26,19 @@ type v17Projection struct {
 // The key is the first selection of an owned child slice. Reuse the same
 // projection across every item, keeping a single shared field inline.
 type v17Projections struct {
-	first  *selection
-	inline [1]v17Projection
-	other  map[*selection][]v17Projection
+	firstCommon    *selection
+	commonChildren []v17Projection
+	commonObject   *schema.Object
+	commonFields   []selection
+	shared         map[*selection][]v17Projection
+	first          *selection
+	inline         [1]v17Projection
+	other          map[*selection][]v17Projection
 }
 
-func (p *v17Projections) active() bool { return p.first != nil || p.other != nil }
+func (p *v17Projections) active() bool {
+	return p.first != nil || p.other != nil || p.firstCommon != nil
+}
 
 func (p *v17Projections) reset() {
 	if p.active() {
@@ -45,6 +53,14 @@ func (p *v17Projections) get(selections []selection) []v17Projection {
 	key := &selections[0]
 	if key == p.first {
 		return p.inline[:]
+	}
+	if p.firstCommon == key {
+		return p.commonChildren
+	}
+	if p.shared != nil {
+		if peers := p.shared[key]; peers != nil {
+			return peers
+		}
 	}
 	return p.other[key]
 }
@@ -66,6 +82,7 @@ func (p *v17Projections) add(key *selection, projection v17Projection) {
 }
 
 type v17Plan struct {
+	siblings  []int
 	arena     *pathArena
 	object    *schema.Object
 	source    any
@@ -99,11 +116,17 @@ func (p *v17Plan) project(index int, group *v17Scope, selections []selection) {
 
 func (e *Executor) planV17Defers(ctx context.Context, p v17Plan, selections []selection, defers []pendingDefer) []selection {
 	inherited := p.arena.projections.get(selections)
+	if n := len(inherited) + len(defers); n > 1 {
+		p.siblings = make([]int, 0, n)
+	}
 	for _, d := range defers {
 		e.scheduleV17(ctx, &p, d, nil)
 	}
 	for _, child := range inherited {
 		e.scheduleV17(ctx, &p, pendingDefer{label: child.scope.label, selections: child.selections}, child.scope)
+	}
+	if len(p.siblings) > 1 {
+		p.shareFields()
 	}
 	if p.owned != nil {
 		return p.owned
@@ -136,6 +159,10 @@ func (e *Executor) scheduleV17(ctx context.Context, p *v17Plan, d pendingDefer, 
 			shared = true
 		}
 		if len(field.Selections) == 0 || len(p.fields[index].Selections) == 0 {
+			continue
+		}
+		key := &p.fields[index].Selections[0]
+		if pr := &p.arena.projections; pr.firstCommon != nil && (key == pr.firstCommon || pr.shared[key] != nil) {
 			continue
 		}
 		if scope == nil {
@@ -204,10 +231,19 @@ func (p *v17Plan) enqueue(ctx context.Context, selections []selection, label str
 	if scope != nil {
 		work.itemVal = scope
 		if scope.slot != 0 {
+			if p.siblings != nil {
+				p.siblings = append(p.siblings, scope.slot-1)
+			}
 			c.work[scope.slot-1] = work
 			scope.slot = 0
 			return
 		}
+	}
+	if p.siblings != nil {
+		if len(p.siblings) == 0 {
+			c.work = slices.Grow(c.work, cap(p.siblings))
+		}
+		p.siblings = append(p.siblings, len(c.work))
 	}
 	c.work = append(c.work, work)
 }

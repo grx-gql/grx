@@ -17,6 +17,7 @@ func (e *Executor) ExecuteIncrementalV17(ctx context.Context, req core.Request, 
 }
 
 type v17Delivery struct {
+	held       []*v17Shared
 	arena      *pathArena
 	initial    func(core.InitialV17) error
 	subsequent func(core.SubsequentV17) error
@@ -26,7 +27,7 @@ type v17Delivery struct {
 
 type v17Group struct {
 	id    string
-	work  incrementalWork
+	work  *incrementalWork
 	scope *v17Scope
 }
 
@@ -53,7 +54,7 @@ type sliceStream struct {
 // Slices have a known end. Keep the cursor on its group without enqueuing
 // another work item. Child work still needs the current item's original path.
 func (s *sliceStream) next(ctx context.Context, e *Executor, c *incrementalCollector, group *v17Group) (core.IncrementalPayload, bool) {
-	w := group.work
+	w := *group.work
 	w.itemVal = s.raw.Index(s.index).Interface()
 	payload := e.runIncrementalWork(ctx, w)
 	s.index++
@@ -76,20 +77,27 @@ func releaseStream(w incrementalWork) {
 }
 
 func (d *v17Delivery) pop() {
+	*d.queue[0].work = incrementalWork{}
 	d.queue[0] = v17Group{}
 	d.queue = d.queue[1:]
 }
 
 func (d *v17Delivery) release() {
+	for _, shared := range d.held {
+		for _, g := range shared.nested {
+			releaseStream(*g.work)
+		}
+	}
 	for _, group := range d.queue {
-		releaseStream(group.work)
+		releaseStream(*group.work)
 	}
 }
 
 func (d *v17Delivery) announce(base []any, data any) []core.PendingV17 {
 	arena := d.arena
 	var pending []core.PendingV17
-	for index, w := range arena.collector.work {
+	for index := range arena.collector.work {
+		w := &arena.collector.work[index]
 		path := w.path
 		if w.stream {
 			path = path[: len(path)-1 : len(path)-1]
@@ -100,18 +108,21 @@ func (d *v17Delivery) announce(base []any, data any) []core.PendingV17 {
 			continue
 		}
 		if !incrementalPathContains(base, path) {
-			releaseStream(w)
+			releaseStream(*w)
 			continue
 		}
 		parent := deliveredValue(data, path[len(base):])
 		if parent == nil || isNilPointer(parent) {
-			releaseStream(w)
+			releaseStream(*w)
 			continue
 		}
-		scope, _ := w.itemVal.(*v17Scope)
+		var scope *v17Scope
+		if !w.stream {
+			scope = w.deliveredScope()
+		}
 		if scope != nil {
 			if scope.id != "" {
-				scope.extra = append(scope.extra, &arena.collector.work[index])
+				scope.extra = append(scope.extra, w)
 				continue
 			}
 			path = scope.path
@@ -182,8 +193,18 @@ func (e *Executor) deliverV17(ctx context.Context, collector *incrementalCollect
 			return err
 		}
 		group := &d.queue[0]
-		work := group.work
-		if group.scope != nil && len(group.scope.extra) > 0 {
+		if group.scope != nil && len(group.scope.shared) > 0 {
+			current := group.scope
+			if err := e.prepareV17Peers(ctx, d, current); err != nil {
+				return err
+			}
+			group = &d.queue[0]
+			if group.scope != current {
+				continue
+			}
+		}
+		work := *group.work
+		if group.scope != nil && (len(group.scope.extra) > 0 || len(group.scope.shared) > 0) {
 			frame, err := e.completeV17Group(ctx, d, group)
 			if err != nil {
 				return err
@@ -203,7 +224,7 @@ func (e *Executor) deliverV17(ctx context.Context, collector *incrementalCollect
 		case streamSource:
 			payload = src.advance(ctx, e, collector, work)
 			if n := len(collector.work); n > 0 && collector.work[n-1].itemVal == src {
-				group.work = collector.work[n-1]
+				*group.work = collector.work[n-1]
 				collector.work[n-1] = incrementalWork{}
 				collector.work = collector.work[:n-1]
 				continued = true
@@ -253,13 +274,34 @@ func (e *Executor) deliverV17(ctx context.Context, collector *incrementalCollect
 // A deferred fragment completes atomically. A required child failure invalidates
 // its entire patch set, including nested streams that have not been announced.
 func (e *Executor) completeV17Group(ctx context.Context, d *v17Delivery, group *v17Group) (core.SubsequentV17, error) {
-	arena := d.arena
 	scope := group.scope
-	frame := core.SubsequentV17{Completed: []core.CompletedV17{{ID: group.id}}, Incremental: make([]core.PatchV17, 0, len(scope.extra)+1)}
+	count := len(scope.extra)
+	if len(group.work.selections) > 0 {
+		count++
+	}
+	for _, shared := range scope.shared {
+		if shared.patch.Data != nil {
+			count++
+		}
+	}
+	frame := core.SubsequentV17{Completed: []core.CompletedV17{{ID: group.id}}, Incremental: make([]core.PatchV17, 0, count)}
 	start := len(d.queue)
-	first := &group.work
+	for _, shared := range scope.shared {
+		if len(shared.failure) > 0 {
+			return d.failedGroup(start, group.id, shared.failure), nil
+		}
+		if shared.patch.Data == nil {
+			continue
+		}
+		patch := shared.patch
+		patch.ID = group.id
+		patch.SubPath = shared.work.path[len(scope.path):]
+		frame.Incremental = append(frame.Incremental, patch)
+		frame.Pending = append(frame.Pending, shared.pending...)
+	}
+	first := group.work
 	// Fields continuing earlier objects precede fields at the fragment root.
-	rootLast := len(first.path) == len(scope.path)
+	rootLast := len(scope.shared) == 0 && len(first.path) == len(scope.path)
 	for i := 0; i <= len(scope.extra); i++ {
 		work := first
 		if rootLast && i < len(scope.extra) {
@@ -267,28 +309,49 @@ func (e *Executor) completeV17Group(ctx context.Context, d *v17Delivery, group *
 		} else if !rootLast && i > 0 {
 			work = scope.extra[i-1]
 		}
-		payload := e.runIncrementalWork(ctx, *work)
-		if err := ctx.Err(); err != nil {
+		if len(work.selections) == 0 {
+			continue
+		}
+		failure, err := e.resolveV17Part(ctx, d, group, &frame, work)
+		if err != nil {
 			return core.SubsequentV17{}, err
 		}
-		if payload.Data == nil || isNilPointer(payload.Data) {
-			for _, nested := range d.queue[start:] {
-				releaseStream(nested.work)
-			}
-			clear(d.queue[start:])
-			d.queue = d.queue[:start]
-			frame.Pending = nil
-			frame.Incremental = nil
-			frame.Completed[0].Errors = payload.Errors
-			return frame, nil
-		}
-		if len(payload.Data.(*core.OrderedObject).Fields()) != 0 || len(payload.Errors) != 0 {
-			frame.Incremental = append(frame.Incremental, core.PatchV17{ID: group.id, SubPath: work.path[len(scope.path):], Data: payload.Data, Errors: payload.Errors})
-		}
-		if len(arena.collector.work) > 0 {
-			frame.Pending = append(frame.Pending, d.announce(work.path, payload.Data)...)
-			arena.collector.work = nil
+		if len(failure) > 0 {
+			return d.failedGroup(start, group.id, failure), nil
 		}
 	}
+	for _, shared := range scope.shared {
+		shared.patch = core.PatchV17{}
+		shared.pending = nil
+		d.queue = append(d.queue, shared.nested...)
+		shared.nested = nil
+	}
 	return frame, nil
+}
+
+func (d *v17Delivery) failedGroup(start int, id string, errs []core.Error) core.SubsequentV17 {
+	for _, nested := range d.queue[start:] {
+		releaseStream(*nested.work)
+	}
+	clear(d.queue[start:])
+	d.queue = d.queue[:start]
+	return core.SubsequentV17{Completed: []core.CompletedV17{{ID: id, Errors: errs}}}
+}
+
+func (e *Executor) resolveV17Part(ctx context.Context, d *v17Delivery, group *v17Group, frame *core.SubsequentV17, work *incrementalWork) ([]core.Error, error) {
+	payload := e.runIncrementalWork(ctx, *work)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if payload.Data == nil || isNilPointer(payload.Data) {
+		return payload.Errors, nil
+	}
+	if len(payload.Data.(*core.OrderedObject).Fields()) != 0 || len(payload.Errors) != 0 {
+		frame.Incremental = append(frame.Incremental, core.PatchV17{ID: group.id, SubPath: work.path[len(group.scope.path):], Data: payload.Data, Errors: payload.Errors})
+	}
+	if len(d.arena.collector.work) > 0 {
+		frame.Pending = append(frame.Pending, d.announce(work.path, payload.Data)...)
+		d.arena.collector.work = nil
+	}
+	return nil, nil
 }
