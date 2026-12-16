@@ -71,7 +71,7 @@ func (e *Executor) completeSequence(ctx context.Context, source schema.ListSourc
 		work.path = extendAppendedPath(arena, path, len(items))
 		item, failures := e.sequenceItem(ctx, work, value, err)
 		errs = append(errs, failures...)
-		if item == nil && !isNullableGraphQLType(work.itemType) {
+		if item == nil && e.propagates(ctx, work.itemType) {
 			if collector != nil {
 				abandoned := incrementalCollector{work: collector.work[mark:]}
 				abandoned.stopSequences()
@@ -109,7 +109,7 @@ func (cursor *sequenceCursor) advance(ctx context.Context, e *Executor, collecto
 	}
 	item, failures := e.sequenceItem(ctx, work, value, err)
 	patch := core.IncrementalPayload{Path: work.path, Label: work.label, Items: []any{item}, Errors: failures}
-	if item == nil && !isNullableGraphQLType(work.itemType) {
+	if item == nil && e.propagates(ctx, work.itemType) {
 		patch.Items = nil
 		patch.ItemsNull = true
 		collector.work = incrementalWorkOutsidePath(collector.work, work.path[:len(work.path)-1])

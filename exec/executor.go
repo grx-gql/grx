@@ -37,6 +37,7 @@ type Executor struct {
 	Schema               *schema.Schema
 	Plugins              []plugins.Plugin
 	disableIntrospection bool
+	allowPartialData     bool
 	maxSelectionDepth    int
 	maxSelectionCount    int
 	maxAliasCount        int
