@@ -44,11 +44,32 @@ func (e *Executor) prepareSelections(arena *pathArena, object *schema.Object, se
 	if plan, ok := cache.additional[key]; ok {
 		return plan.fields, plan.defers, plan.errors
 	}
-	if simpleSelections(selections) {
-		return selections, nil, nil
+	var plan selectionPlan
+	var children []v17Projection
+	if pr := &arena.projections; pr.firstCommon != nil {
+		if pr.firstCommon == key.first {
+			if pr.commonObject == nil {
+				fields := e.commonV17Fields(arena, object, pr.commonChildren, fragments)
+				pr.commonObject = object
+				pr.commonFields = fields
+				return fields, nil, nil
+			}
+			if pr.commonObject == object {
+				return pr.commonFields, nil, nil
+			}
+			children = pr.commonChildren
+		} else {
+			children = pr.shared[key.first]
+		}
 	}
-	fields, defers, errs := e.flattenSelections(key.collectDefers, object, selections, fragments)
-	plan := selectionPlan{fields: fields, defers: defers, errors: errs}
+	if children != nil {
+		plan.fields = e.commonV17Fields(arena, object, children, fragments)
+	} else {
+		if simpleSelections(selections) {
+			return selections, nil, nil
+		}
+		plan.fields, plan.defers, plan.errors = e.flattenSelections(key.collectDefers, object, selections, fragments)
+	}
 	if cache.key.first == nil {
 		cache.key, cache.plan = key, plan
 	} else {
@@ -57,5 +78,5 @@ func (e *Executor) prepareSelections(arena *pathArena, object *schema.Object, se
 		}
 		cache.additional[key] = plan
 	}
-	return fields, defers, errs
+	return plan.fields, plan.defers, plan.errors
 }

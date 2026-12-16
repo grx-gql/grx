@@ -67,14 +67,19 @@ type incrementalWork struct {
 	path          []any
 	label         string
 
-	// stream item work
+	// Stream items carry a value or cursor. For a deferred v17 projection,
+	// itemVal holds the scope shared by all parts of the fragment.
 	stream   bool
 	itemType schema.Type
 	itemVal  any
 }
 
 func (c *incrementalCollector) addDefer(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any, label string) {
-	c.work = append(c.work, incrementalWork{
+	c.work = append(c.work, deferredWork(ctx, object, source, selections, fragments, path, label))
+}
+
+func deferredWork(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any, label string) incrementalWork {
+	return incrementalWork{
 		loaderContext: ctx,
 		object:        object,
 		source:        source,
@@ -82,7 +87,7 @@ func (c *incrementalCollector) addDefer(ctx context.Context, object *schema.Obje
 		fragments:     fragments,
 		path:          path,
 		label:         label,
-	})
+	}
 }
 
 func (c *incrementalCollector) addStreamItem(ctx context.Context, itemType schema.Type, item any, selections []selection, fragments map[string]*fragmentDef, path []any, label string) {
@@ -159,6 +164,11 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		}
 	}
 
+	if n-initialCount > 1 && arena != nil && arena.incrementalV17 {
+		cursor := &sliceStream{raw: raw, index: initialCount}
+		collector.addStreamItem(ctx, itemType, cursor, selections, fragments, appendPath(path, initialCount), label)
+		return items, errs
+	}
 	for index := initialCount; index < n; index++ {
 		collector.addStreamItem(ctx, itemType, raw.Index(index).Interface(), selections, fragments, clonePath(extendAppendedPath(arena, path, index)), label)
 	}
@@ -191,6 +201,10 @@ func (e *Executor) ExecuteIncremental(ctx context.Context, req core.Request) (co
 // @defer/@stream work. Callbacks run synchronously while execution state is alive;
 // callback errors and context cancellation stop all remaining work.
 func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Request, emitInitial func(core.Response) error, emitPatch func(core.IncrementalPayload, bool) error) error {
+	return e.executeIncrementalStream(ctx, req, emitInitial, emitPatch, nil)
+}
+
+func (e *Executor) executeIncrementalStream(ctx context.Context, req core.Request, emitInitial func(core.Response) error, emitPatch func(core.IncrementalPayload, bool) error, delivery *v17Delivery) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -205,6 +219,11 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 	defer recyclePathArena(ctx)
 	if arena := lookupPathArena(ctx); arena != nil {
 		arena.collector = collector
+		arena.incrementalV17 = delivery != nil
+		if delivery != nil {
+			delivery.arena = arena
+			defer arena.projections.reset()
+		}
 	}
 	e.enableResolverCache(ctx, doc.Kind)
 
@@ -230,6 +249,9 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 	initial = e.sendResponse(ctx, initial)
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if delivery != nil {
+		return e.deliverV17(ctx, collector, initial, delivery)
 	}
 	if err := emitInitial(initial); err != nil {
 		return err
