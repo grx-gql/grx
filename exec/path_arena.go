@@ -41,7 +41,6 @@ func withPathArena(ctx context.Context) context.Context {
 	a := pathArenaPool.Get().(*pathArena)
 	a.buf = a.buf[:0]
 	a.collector = nil
-	a.incrementalV17 = false
 	a.batch = nil
 	a.resolverCache = nil
 	a.parallelCache = nil

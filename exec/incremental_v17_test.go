@@ -179,6 +179,26 @@ func TestV17StopsOnCancellationAndWriteFailure(t *testing.T) {
 	}
 }
 
+func TestLegacyStreamAfterV17(t *testing.T) {
+	e := protocolExecutor(t, []any{1, 2, 3})
+	req := core.Request{Query: "{numbers @stream(initialCount:0)}"}
+	for range 3 {
+		err := e.ExecuteIncrementalV17(t.Context(), req, func(core.InitialV17) error { return nil }, func(core.SubsequentV17) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		initial, patches := e.ExecuteIncremental(t.Context(), req)
+		if len(initial.Errors) != 0 || len(patches) != 3 {
+			t.Fatalf("legacy stream returned %+v, patches=%+v", initial, patches)
+		}
+		for i, patch := range patches {
+			if !reflect.DeepEqual(patch.Items, []any{i + 1}) {
+				t.Fatalf("legacy patch %d = %+v", i, patch)
+			}
+		}
+	}
+}
+
 func BenchmarkV17Stream(b *testing.B) {
 	e := protocolExecutor(b, []any{1, 2, 3})
 	req := core.Request{Query: "{numbers @stream(initialCount:0)}"}

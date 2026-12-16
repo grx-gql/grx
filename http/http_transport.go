@@ -430,18 +430,17 @@ const (
 	multipartV17
 )
 
-func acceptsMultipartMixed(r *nethttp.Request) bool {
-	return negotiateMultipart(r, true, 0) != multipartNone
-}
-
 func negotiateMultipart(r *nethttp.Request, modern bool, minQuality float64) multipartVersion {
 	var best multipartVersion
 	for _, raw := range r.Header.Values("Accept") {
 		for part := range strings.SplitSeq(raw, ",") {
-			mediaType, _, _ := strings.Cut(part, ";")
+			mediaType, _, hasParams := strings.Cut(part, ";")
 			mediaType = strings.TrimSpace(mediaType)
 			if len(mediaType) != len("multipart/mixed") || !strings.EqualFold(mediaType, "multipart/mixed") {
 				continue
+			}
+			if !hasParams {
+				return multipartLegacy
 			}
 			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
 			if err != nil || mediaType != "multipart/mixed" {
