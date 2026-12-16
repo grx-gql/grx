@@ -98,10 +98,15 @@ func (s *Scalar) Parse(value any) (any, error) {
 
 // Serialize converts a Go scalar value into a GraphQL response value.
 func (s *Scalar) Serialize(value any) (any, error) {
-	if s.serializeFn == nil {
+	if !s.HasSerializer() {
 		return value, nil
 	}
 	return s.serializeFn(value)
+}
+
+// HasSerializer reports whether this scalar uses a custom output serializer.
+func (s *Scalar) HasSerializer() bool {
+	return s.serializeFn != nil
 }
 
 // List wraps another [Type] to represent a GraphQL list (`[T]`).
