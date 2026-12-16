@@ -1,9 +1,6 @@
 package exec
 
-import (
-	"github.com/grx-gql/grx/core"
-	"github.com/grx-gql/grx/schema"
-)
+import "github.com/grx-gql/grx/core"
 
 type enumLiteral string
 
@@ -60,8 +57,7 @@ type variableUse struct {
 type variableRef struct {
 	Name     string
 	Value    any
-	scalar   *schema.Scalar
-	Coerced  bool
+	source   *operationVariable
 	HasValue bool
 }
 

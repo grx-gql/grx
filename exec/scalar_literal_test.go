@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -108,4 +109,68 @@ func TestScalarRejectsInvalidConvertedDefaults(t *testing.T) {
 			t.Fatalf("expected default error with scalar name, got %v", err)
 		}
 	}
+}
+
+func TestCompositeLiteralVariables(t *testing.T) {
+	s, err := schema.Build(schema.Config{
+		Query:   literalQuery{},
+		Scalars: []schema.ScalarConfig{tokenConfig()},
+		Enums:   []schema.EnumConfig{{Name: "Color", Type: operationColor(""), Values: []schema.EnumValueConfig{{Name: "RED", Value: "red"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil, WithDocumentCache(16))
+	for _, tc := range []struct {
+		typ       string
+		variables map[string]any
+		want      string
+	}{
+		{"[Token]", map[string]any{"v": []any{"a", nil}}, `{inner: ["a", null]}`},
+		{"[Token]", map[string]any{"v": [0]string{}}, `{inner: []}`},
+		{"[Token]", map[string]any{"v": "single"}, `{inner: "single"}`},
+		{"[[Token!]!]!", map[string]any{"v": [][]string{{"a", "b"}}}, `{inner: [["a", "b"]]}`},
+		{"operationTokenInput", map[string]any{"v": map[string]any{"value": "abc"}}, `{inner: {value: "abc"}}`},
+		{"operationTokenInput", map[string]any{"v": map[string]any{}}, `{inner: {}}`},
+		{"operationTokenInput", map[string]any{"v": map[string]any{"value": nil}}, `{inner: {value: null}}`},
+		{"Color!", map[string]any{"v": "RED"}, `{inner: RED}`},
+		{"Token = OPEN", nil, `{inner: OPEN}`},
+		{"Token = OPEN", map[string]any{"v": "override"}, `{inner: "override"}`},
+		{"Token = OPEN", map[string]any{"v": nil}, `{inner: null}`},
+		{"[Token] = [A,B]", nil, `{inner: [A, B]}`},
+		{"[Token] = OPEN", nil, `{inner: OPEN}`},
+		{"Token", nil, `{}`},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			req := core.Request{Query: "query($v:" + tc.typ + "){take(value:{inner:$v})}", Variables: tc.variables}
+			want, err := json.Marshal(tc.want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertScopedVariableResponse(t, e, req, `{"data":{"take":`+string(want)+`}}`)
+		})
+	}
+}
+
+func TestCompositeLiteralConversionError(t *testing.T) {
+	config := tokenConfig()
+	convert := config.ValueToLiteral
+	config.ValueToLiteral = func(value any) (schema.Literal, error) {
+		if value == operationToken("var-bad") {
+			return nil, errors.New("invalid token")
+		}
+		return convert(value)
+	}
+	s, err := schema.Build(schema.Config{Query: literalQuery{}, Scalars: []schema.ScalarConfig{config}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil, WithDocumentCache(1))
+	req := core.Request{Query: `query($v:[operationTokenInput!]!){take(value:{inner:$v})}`, Variables: map[string]any{"v": []any{map[string]any{}, map[string]any{"value": "bad"}}}}
+	r := e.Execute(t.Context(), req)
+	if len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, `list item 1: input field "value": invalid token`) {
+		t.Fatalf("expected error with field and index, got %+v", r)
+	}
+	req.Variables = map[string]any{"v": []any{}}
+	assertScopedVariableResponse(t, e, req, `{"data":{"take":"{inner: []}"}}`)
 }

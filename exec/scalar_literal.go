@@ -3,6 +3,7 @@ package exec
 import (
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/grx-gql/grx/schema"
 )
@@ -31,8 +32,8 @@ func scalarLiteral(raw any) (schema.Literal, error) {
 		if !v.HasValue {
 			return nil, errUnboundLiteralVariable
 		}
-		if v.Value != nil && v.scalar != nil && v.scalar.ValueToLiteral != nil {
-			return v.scalar.ValueToLiteral(v.Value)
+		if v.source != nil {
+			return variableLiteral(v.source.inputType, v.source.raw, v.Value)
 		}
 		return scalarLiteral(v.Value)
 	case []any:
@@ -58,6 +59,63 @@ func scalarLiteral(raw any) (schema.Literal, error) {
 	default:
 		return nil, fmt.Errorf("cannot convert %T to a GraphQL literal", raw)
 	}
+}
+
+// Preserve the original variable shape inside a custom scalar literal. Input
+// coercion may have filled absent fields or wrapped a singleton in a list.
+func variableLiteral(typ schema.Type, raw, value any) (schema.Literal, error) {
+	if typ == nil {
+		return scalarLiteral(raw) // An operation default is already literal syntax.
+	}
+	if value == nil {
+		return schema.NullLiteral{}, nil
+	}
+	if required, ok := typ.(*schema.NonNull); ok {
+		typ = required.OfType
+	}
+	switch input := typ.(type) {
+	case *schema.Scalar:
+		if input.ValueToLiteral != nil {
+			return input.ValueToLiteral(value)
+		}
+	case *schema.Enum:
+		if name, ok := raw.(string); ok {
+			return schema.EnumLiteral(name), nil
+		}
+		name, err := input.Serialize(value)
+		if err != nil {
+			return nil, err
+		}
+		return schema.EnumLiteral(name.(string)), nil
+	case *schema.List:
+		items := value.([]any)
+		original := reflect.ValueOf(raw)
+		if original.Kind() != reflect.Slice && original.Kind() != reflect.Array {
+			return variableLiteral(input.OfType, raw, items[0])
+		}
+		result := make(schema.ListLiteral, len(items))
+		for i, item := range items {
+			literal, err := variableLiteral(input.OfType, original.Index(i).Interface(), item)
+			if err != nil {
+				return nil, fmt.Errorf("list item %d: %w", i, err)
+			}
+			result[i] = literal
+		}
+		return result, nil
+	case *schema.InputObject:
+		fields := raw.(map[string]any)
+		values := value.(map[string]any)
+		result := make(schema.ObjectLiteral, len(fields))
+		for name, item := range fields {
+			literal, err := variableLiteral(input.Fields[name].Type, item, values[name])
+			if err != nil {
+				return nil, fmt.Errorf("input field %q: %w", name, err)
+			}
+			result[name] = literal
+		}
+		return result, nil
+	}
+	return scalarLiteral(value)
 }
 
 func coerceLiteralScalarInput(scalar *schema.Scalar, raw any) (any, error) {

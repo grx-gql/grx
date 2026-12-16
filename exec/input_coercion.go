@@ -51,7 +51,7 @@ func coerceBuiltinScalarInput(scalar *schema.Scalar, raw any) (any, error) {
 
 func coerceInputValueUsing(inputType schema.Type, raw any, scalarCoercer scalarInputCoercer) (any, error) {
 	if ref, ok := raw.(variableRef); ok {
-		if ref.Coerced && ref.Value != nil {
+		if ref.source != nil && ref.Value != nil {
 			return ref.Value, nil
 		}
 		if !ref.HasValue {
