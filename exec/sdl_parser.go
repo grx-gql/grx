@@ -26,10 +26,19 @@ func ParseSDL(source string) (*schema.Schema, error) {
 
 // ---- internal SDL parser ----
 
+type sdlRoots struct {
+	explicit     bool
+	query        string
+	mutation     string
+	subscription string
+}
+
 type sdlParser struct {
-	tokens []token
-	index  int
-	source string
+	roots      sdlRoots
+	seenSchema bool
+	tokens     []token
+	index      int
+	source     string
 }
 
 func (p *sdlParser) peek() token { return p.tokens[p.index] }
@@ -110,10 +119,6 @@ type sdlDef struct {
 	// directive-definition specific:
 	isRepeatable bool
 	locations    []string
-	// schema-definition specific:
-	schemaQuery        string
-	schemaMutation     string
-	schemaSubscription string
 }
 
 // ---- top-level parse ----
@@ -127,7 +132,7 @@ func (p *sdlParser) parse() (*schema.Schema, error) {
 		}
 		defs = append(defs, def)
 	}
-	return buildSchemaFromDefs(defs)
+	return buildSchemaFromDefs(defs, p.roots)
 }
 
 // parseDefinition parses one top-level SDL definition.
@@ -346,16 +351,32 @@ func (p *sdlParser) parseInputDef(description string, isExtend bool) (sdlDef, er
 }
 
 func (p *sdlParser) parseSchemaDef(description string, isExtend bool) (sdlDef, error) {
-	p.next() // consume "schema"
+	start := p.next()
+	if !isExtend {
+		if p.seenSchema {
+			return sdlDef{}, newParseError(p.source, start.offset, "only one schema definition is allowed")
+		}
+		p.seenSchema = true
+	}
 	dirs, err := p.parseSDLDirectives()
 	if err != nil {
 		return sdlDef{}, err
 	}
 	def := sdlDef{kind: "schema", isExtend: isExtend, description: description, directives: dirs}
 	if p.peek().kind != tokenBraceOpen {
+		if len(dirs) == 0 {
+			return sdlDef{}, newParseError(p.source, p.peek().offset, "expected schema operation types")
+		}
 		return def, nil
 	}
+	if !isExtend {
+		p.roots.explicit = true
+	}
 	p.next() // consume {
+	// PrintSDL emits an empty schema block for partial tooling schemas.
+	if isExtend && p.peek().kind == tokenBraceClose {
+		return sdlDef{}, newParseError(p.source, p.peek().offset, "expected at least one schema operation type")
+	}
 	for p.peek().kind != tokenBraceClose {
 		if p.peek().kind == tokenEOF {
 			return sdlDef{}, newParseError(p.source, p.peek().offset, "unexpected EOF inside schema")
@@ -371,14 +392,21 @@ func (p *sdlParser) parseSchemaDef(description string, isExtend bool) (sdlDef, e
 		if err != nil {
 			return sdlDef{}, err
 		}
-		switch keyTok.value {
-		case "query":
-			def.schemaQuery = valTok.value
-		case "mutation":
-			def.schemaMutation = valTok.value
-		case "subscription":
-			def.schemaSubscription = valTok.value
+		var root *string
+		switch operationKind(keyTok.value) {
+		case operationQuery:
+			root = &p.roots.query
+		case operationMutation:
+			root = &p.roots.mutation
+		case operationSubscription:
+			root = &p.roots.subscription
+		default:
+			return sdlDef{}, newParseError(p.source, keyTok.offset, "unknown operation type %q", keyTok.value)
 		}
+		if *root != "" {
+			return sdlDef{}, newParseError(p.source, keyTok.offset, "duplicate %s root type", keyTok.value)
+		}
+		*root = valTok.value
 	}
 	p.next() // consume }
 	return def, nil
@@ -644,7 +672,7 @@ func (p *sdlParser) parseSDLDirectives() ([]directive, error) {
 
 // ---- schema builder ----
 
-func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
+func buildSchemaFromDefs(defs []sdlDef, roots sdlRoots) (*schema.Schema, error) {
 	// Built-in scalar types always available.
 	types := map[string]schema.Type{
 		"String":  &schema.Scalar{TypeName: "String"},
@@ -769,96 +797,27 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 	for _, def := range defs {
 		if def.kind == "schema" {
 			s.Directives = append(s.Directives, appliedSDLDirectives(def.directives)...)
-			if def.schemaQuery != "" {
-				t, ok := types[def.schemaQuery]
-				if !ok {
-					return nil, fmt.Errorf("unknown query root type %q", def.schemaQuery)
-				}
-				obj, ok := t.(*schema.Object)
-				if !ok {
-					return nil, fmt.Errorf("query root %q must be an object type", def.schemaQuery)
-				}
-				s.Query = obj
-			}
-			if def.schemaMutation != "" {
-				t, ok := types[def.schemaMutation]
-				if !ok {
-					return nil, fmt.Errorf("unknown mutation root type %q", def.schemaMutation)
-				}
-				obj, ok := t.(*schema.Object)
-				if !ok {
-					return nil, fmt.Errorf("mutation root %q must be an object type", def.schemaMutation)
-				}
-				s.Mutation = obj
-			}
-			if def.schemaSubscription != "" {
-				t, ok := types[def.schemaSubscription]
-				if !ok {
-					return nil, fmt.Errorf("unknown subscription root type %q", def.schemaSubscription)
-				}
-				obj, ok := t.(*schema.Object)
-				if !ok {
-					return nil, fmt.Errorf("subscription root %q must be an object type", def.schemaSubscription)
-				}
-				s.Subscription = obj
-			}
 		}
 	}
 
-	// Apply extend schema.
-	for _, def := range defs {
-		if def.kind == "schema" && def.isExtend {
-			if def.schemaQuery != "" && s.Query == nil {
-				t, ok := types[def.schemaQuery]
-				if !ok {
-					return nil, fmt.Errorf("unknown query root type %q", def.schemaQuery)
-				}
-				if obj, ok := t.(*schema.Object); ok {
-					s.Query = obj
-				}
-			}
-			if def.schemaMutation != "" && s.Mutation == nil {
-				t, ok := types[def.schemaMutation]
-				if !ok {
-					return nil, fmt.Errorf("unknown mutation root type %q", def.schemaMutation)
-				}
-				if obj, ok := t.(*schema.Object); ok {
-					s.Mutation = obj
-				}
-			}
-			if def.schemaSubscription != "" && s.Subscription == nil {
-				t, ok := types[def.schemaSubscription]
-				if !ok {
-					return nil, fmt.Errorf("unknown subscription root type %q", def.schemaSubscription)
-				}
-				if obj, ok := t.(*schema.Object); ok {
-					s.Subscription = obj
-				}
-			}
-		}
+	var err error
+	s.Query, err = roots.resolve(types, operationQuery, roots.query, "Query")
+	if err != nil {
+		return nil, err
 	}
-
-	// Default roots by convention (Query, Mutation, Subscription).
-	if s.Query == nil {
-		if t, ok := types["Query"]; ok {
-			if obj, ok := t.(*schema.Object); ok {
-				s.Query = obj
-			}
-		}
+	s.Mutation, err = roots.resolve(types, operationMutation, roots.mutation, "Mutation")
+	if err != nil {
+		return nil, err
 	}
-	if s.Mutation == nil {
-		if t, ok := types["Mutation"]; ok {
-			if obj, ok := t.(*schema.Object); ok {
-				s.Mutation = obj
-			}
-		}
+	s.Subscription, err = roots.resolve(types, operationSubscription, roots.subscription, "Subscription")
+	if err != nil {
+		return nil, err
 	}
-	if s.Subscription == nil {
-		if t, ok := types["Subscription"]; ok {
-			if obj, ok := t.(*schema.Object); ok {
-				s.Subscription = obj
-			}
-		}
+	if s.Query != nil && (s.Query == s.Mutation || s.Query == s.Subscription) {
+		return nil, fmt.Errorf("query root %q cannot serve multiple operations", s.Query.Name())
+	}
+	if s.Mutation != nil && s.Mutation == s.Subscription {
+		return nil, fmt.Errorf("mutation root %q cannot serve multiple operations", s.Mutation.Name())
 	}
 
 	// Validate all type references are resolved (only non-builtin).
@@ -867,6 +826,27 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 	}
 
 	return s, nil
+}
+
+// A schema block opts out of all conventional roots. Extensions only
+// supply the operations they declare, independent of source order.
+func (r *sdlRoots) resolve(types map[string]schema.Type, kind operationKind, name, conventional string) (*schema.Object, error) {
+	if name == "" {
+		if r.explicit {
+			return nil, nil
+		}
+		obj, _ := types[conventional].(*schema.Object)
+		return obj, nil
+	}
+	t, ok := types[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown %s root type %q", kind, name)
+	}
+	obj, ok := t.(*schema.Object)
+	if !ok {
+		return nil, fmt.Errorf("%s root %q must be an object type", kind, name)
+	}
+	return obj, nil
 }
 
 func populateObjectFields(obj *schema.Object, def sdlDef, types map[string]schema.Type) error {
