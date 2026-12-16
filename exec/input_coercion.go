@@ -16,6 +16,10 @@ func coerceArguments(defs []schema.InputValue, values map[string]any) (map[strin
 	for _, def := range defs {
 		raw, exists := values[def.Name]
 		if !exists {
+			if isMappedEnumDefault(def.Type, def.DefaultValue) {
+				out[def.Name] = def.DefaultValue
+				continue
+			}
 			if def.DefaultValue != nil {
 				raw = def.DefaultValue
 			} else {
@@ -32,6 +36,22 @@ func coerceArguments(defs []schema.InputValue, values map[string]any) (map[strin
 		out[def.Name] = coerced
 	}
 	return out, nil
+}
+
+// A registered enum default is already a Go value, even when that value
+// also happens to be a different member's GraphQL name.
+func isMappedEnumDefault(t schema.Type, value any) bool {
+	if _, ok := value.(string); !ok {
+		return false
+	}
+	if required, ok := t.(*schema.NonNull); ok {
+		t = required.OfType
+	}
+	if enum, ok := t.(*schema.Enum); ok {
+		_, err := enum.Serialize(value)
+		return err == nil
+	}
+	return false
 }
 
 type scalarInputCoercer func(*schema.Scalar, any) (any, error)
@@ -98,6 +118,10 @@ func coerceInputValueUsing(inputType schema.Type, raw any, scalarCoercer scalarI
 		if err == nil {
 			return parsed, nil
 		}
+		// Wire strings must name a member. An internal string alone is not a name.
+		if _, name := raw.(string); name {
+			return nil, err
+		}
 		if _, serializeErr := typed.Serialize(raw); serializeErr == nil {
 			return raw, nil
 		}
@@ -127,6 +151,10 @@ func coerceInputObjectUsing(inputType *schema.InputObject, raw any, scalarCoerce
 		rawField, exists := fields[name]
 		fieldCoercer := scalarCoercer
 		if !exists {
+			if isMappedEnumDefault(field.Type, field.DefaultValue) {
+				out[name] = field.DefaultValue
+				continue
+			}
 			if field.DefaultValue != nil {
 				rawField = field.DefaultValue
 				fieldCoercer = coerceBuiltinScalarInput
