@@ -37,6 +37,7 @@ type Executor struct {
 	Schema               *schema.Schema
 	Plugins              []plugins.Plugin
 	disableIntrospection bool
+	allowPartialData     bool
 	maxSelectionDepth    int
 	maxSelectionCount    int
 	maxAliasCount        int
@@ -69,10 +70,11 @@ type Executor struct {
 // may be nil; an Executor with no plugins simply skips the lifecycle
 // notifications.
 func New(schemaValue *schema.Schema, pluginList []plugins.Plugin, opts ...ExecutorOption) *Executor {
-	e := &Executor{Schema: executableIntrospectionSchema(schemaValue), Plugins: pluginList}
+	e := &Executor{Schema: schemaValue, Plugins: pluginList}
 	for _, opt := range opts {
 		opt(e)
 	}
+	e.Schema = executableIntrospectionSchema(e.Schema)
 	for _, p := range pluginList {
 		if ender, ok := p.(plugins.FieldResolveEnder); ok {
 			e.fieldEnders = append(e.fieldEnders, ender)
@@ -204,7 +206,7 @@ func (e *Executor) prepareExecution(ctx context.Context, req core.Request) (cont
 		e.notifyError(ctx, err)
 		return e.shortResponse(ctx, e.maskError(err, false))
 	}
-	return ctx, root, doc, nil
+	return e.propagationContext(ctx, doc), root, doc, nil
 }
 
 func (e *Executor) shortResponse(ctx context.Context, err error) (context.Context, *schema.Object, document, *core.Response) {
@@ -306,6 +308,7 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 		return nil, err
 	}
 
+	ctx = e.propagationContext(ctx, doc)
 	source, err := e.resolveSubscriptionSource(ctx, root, field, rootField)
 	if err != nil {
 		return nil, err
@@ -505,7 +508,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 			errors = append(errors, fieldErrors...)
 		}
 		if len(fieldErrors) > 0 && value == nil {
-			if field := object.Fields[selected.Name]; field != nil && !isNullableGraphQLType(field.Type) {
+			if field := object.Fields[selected.Name]; field != nil && e.propagates(ctx, field.Type) {
 				if arena != nil && arena.batch != nil && e.queryConcurrency > 1 && len(path) == 0 {
 					nullRoot = true
 				} else {
@@ -722,7 +725,10 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 				itemPath := extendAppendedPath(arena, path, index)
 				if raw.Index(index).IsNil() {
 					if !isNullableGraphQLType(itemType) {
-						return nil, append(errors, newFieldError("non-null field resolved to null", itemPath, core.Location{}))
+						errors = append(errors, newFieldError("non-null field resolved to null", itemPath, core.Location{}))
+						if !e.partialData(ctx) {
+							return nil, errors
+						}
 					}
 					continue
 				}
@@ -730,7 +736,7 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 				objs[index] = item
 				if len(itemErrors) > 0 {
 					errors = append(errors, itemErrors...)
-					if item == nil && !isNullableGraphQLType(itemType) {
+					if item == nil && e.propagates(ctx, itemType) {
 						return nil, errors
 					}
 				}
@@ -750,7 +756,7 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 		items[index] = item
 		if len(itemErrors) > 0 {
 			errors = append(errors, itemErrors...)
-			if item == nil && !isNullableGraphQLType(itemType) {
+			if item == nil && e.propagates(ctx, itemType) {
 				return nil, errors
 			}
 		}

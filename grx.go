@@ -207,3 +207,8 @@ func WithSchemaSDLPath(path string) Option {
 		c.SchemaSDLPath = path
 	}
 }
+
+// WithExperimentalDisableErrorPropagation allows clients to request partial data across non-null boundaries.
+func WithExperimentalDisableErrorPropagation() Option {
+	return func(c *server.Config) { c.ExperimentalDisableErrorPropagation = true }
+}
