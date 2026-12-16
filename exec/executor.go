@@ -37,6 +37,7 @@ type Executor struct {
 	Schema               *schema.Schema
 	Plugins              []plugins.Plugin
 	disableIntrospection bool
+	allowPartialData     bool
 	maxSelectionDepth    int
 	maxSelectionCount    int
 	maxAliasCount        int
@@ -323,7 +324,7 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 	go func() {
 		defer close(out)
 		path := []any{outKey}
-		nonNull := !isNullableGraphQLType(field.Type)
+		nonNull := e.propagates(ctx, field.Type)
 		ctxDone := reflect.ValueOf(ctx.Done())
 		cases := []reflect.SelectCase{
 			{Dir: reflect.SelectRecv, Chan: ctxDone},
