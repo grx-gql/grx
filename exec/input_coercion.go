@@ -190,6 +190,9 @@ func coerceIntInput(raw any) (any, error) {
 	if value < math.MinInt32 || value > math.MaxInt32 {
 		return nil, fmt.Errorf("Int value %d outside 32-bit range", value)
 	}
+	if _, ok := raw.(int); ok {
+		return raw, nil
+	}
 	return int(value), nil
 }
 
@@ -207,6 +210,13 @@ func coerceFloatInput(raw any) (any, error) {
 	case uint, uint8, uint16, uint32:
 		return float64(reflect.ValueOf(raw).Uint()), nil
 	default:
+		number := reflect.ValueOf(raw)
+		if number.CanFloat() {
+			return coerceFloatInput(number.Float())
+		}
+		if number.CanInt() {
+			return float64(number.Int()), nil
+		}
 		return nil, fmt.Errorf("expected Float, got %T", raw)
 	}
 }
@@ -242,6 +252,9 @@ func signedInteger(raw any) (int64, bool) {
 		}
 		return int64(value), true
 	default:
+		if number := reflect.ValueOf(raw); number.CanInt() {
+			return number.Int(), true
+		}
 		return 0, false
 	}
 }
