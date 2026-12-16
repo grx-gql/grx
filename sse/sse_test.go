@@ -141,6 +141,30 @@ func TestMatchRequiresEventStreamAccept(t *testing.T) {
 	}
 }
 
+func TestMatchEventStreamQuality(t *testing.T) {
+	transport := New()
+	for _, tc := range []struct {
+		accept string
+		want   bool
+	}{
+		{"text/event-stream;q=0.8", true},
+		{"Text/Event-Stream; charset=utf-8; q=1", true},
+		{"application/json;q=0.1, text/event-stream;q=0.9", true},
+		{"text/event-stream;q=0, */*", false},
+		{"text/event-stream;q=invalid", false},
+		{"text/event-stream;q=NaN", false},
+		{"text/event-stream;q=2", false},
+		{"text/event-stream;q", false},
+		{"text/*", false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
+		req.Header.Set("Accept", tc.accept)
+		if got := transport.Match(req); got != tc.want {
+			t.Errorf("Match(%q) = %v, want %v", tc.accept, got, tc.want)
+		}
+	}
+}
+
 func TestServeStreamsSubscriptionPayloads(t *testing.T) {
 	executor := newStreamingExecutor()
 	transport := New()

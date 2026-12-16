@@ -60,7 +60,7 @@ func (Transport) Match(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		return false
 	}
-	return core.HeaderContains(r.Header.Values("Accept"), "text/event-stream")
+	return core.ExplicitlyAccepts(r.Header.Values("Accept"), "text/event-stream")
 }
 
 // Serve runs the SSE response loop, forwarding each emitted Response as a

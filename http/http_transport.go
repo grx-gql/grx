@@ -416,27 +416,7 @@ func newCompressWriter(w io.Writer, encoding string) io.WriteCloser {
 const incrementalBoundary = "-"
 
 func acceptsMultipartMixed(r *nethttp.Request) bool {
-	for _, raw := range r.Header.Values("Accept") {
-		for part := range strings.SplitSeq(raw, ",") {
-			mediaType, _, _ := strings.Cut(part, ";")
-			mediaType = strings.TrimSpace(mediaType)
-			if len(mediaType) != len("multipart/mixed") || !strings.EqualFold(mediaType, "multipart/mixed") {
-				continue
-			}
-			mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(part))
-			if err != nil || mediaType != "multipart/mixed" {
-				continue
-			}
-			if raw, exists := params["q"]; exists {
-				quality, err := strconv.ParseFloat(raw, 64)
-				if err != nil || !(quality > 0 && quality <= 1) {
-					continue
-				}
-			}
-			return true
-		}
-	}
-	return false
+	return core.ExplicitlyAccepts(r.Header.Values("Accept"), "multipart/mixed")
 }
 
 // writeIncremental streams a GraphQL incremental-delivery response as
