@@ -82,11 +82,37 @@ func NegotiateResponseContentType(accept []string) (string, bool) {
 	return best, best != ""
 }
 
+// ExplicitlyAccepts reports whether the client listed mediaType with positive
+// quality. Wildcards alone do not opt a request into a streaming transport.
+func ExplicitlyAccepts(accept []string, mediaType string) bool {
+	if mediaType == "" {
+		return false
+	}
+	for _, raw := range accept {
+		if raw == mediaType {
+			return true
+		}
+		for part := range strings.SplitSeq(raw, ",") {
+			part = strings.TrimSpace(part)
+			if len(part) < len(mediaType) || !strings.EqualFold(part[:len(mediaType)], mediaType) {
+				continue
+			}
+			if len(part) == len(mediaType) {
+				return true
+			}
+			if candidate, ok := parseAcceptCandidate(part); ok && candidate.quality > 0 && strings.EqualFold(candidate.mediaType, mediaType) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func parseAcceptCandidate(part string) (acceptCandidate, bool) {
 	part = strings.TrimSpace(part)
 	media, parameters, hasParameters := strings.Cut(part, ";")
 	media = strings.TrimSpace(media)
-	for _, mediaType := range [...]string{MediaTypeGraphQLResponse, MediaTypeJSON, "application/*", "*/*"} {
+	for _, mediaType := range [...]string{MediaTypeGraphQLResponse, MediaTypeJSON, "application/*", "*/*", "text/event-stream", "multipart/mixed"} {
 		if len(media) != len(mediaType) || !strings.EqualFold(media, mediaType) {
 			continue
 		}
