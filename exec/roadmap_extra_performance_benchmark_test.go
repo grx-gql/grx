@@ -158,7 +158,7 @@ func BenchmarkRoadmapResolverCacheKey(b *testing.B) {
 			b.Run(scenario.name+"/"+source.name, func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					if key, ok := resolverCacheKey(field, source.value, scenario.args); !ok || key == "" {
+					if key, ok := resolverCacheKey(field, source.value, scenario.args); !ok || key.field != field {
 						b.Fatal("cache key unexpectedly unavailable")
 					}
 				}

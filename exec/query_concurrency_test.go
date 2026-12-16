@@ -185,18 +185,19 @@ func TestQueryConcurrencyRecoversWorkerPanics(t *testing.T) {
 }
 
 func TestParallelResolverCacheCanceledWaiter(t *testing.T) {
-	cache := &parallelResolverCache{entries: map[string]*parallelResolverEntry{}}
+	cache := &parallelResolverCache{entries: map[resolverKey]*parallelResolverEntry{}}
+	key := resolverKey{source: "same"}
 	started := make(chan struct{})
 	release := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = cache.resolve(context.Background(), "same", func() (any, error) { close(started); <-release; return "ok", nil })
+		_, _ = cache.resolve(context.Background(), key, func() (any, error) { close(started); <-release; return "ok", nil })
 	}()
 	<-started
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := cache.resolve(ctx, "same", func() (any, error) { t.Error("duplicate resolver"); return nil, nil })
+	_, err := cache.resolve(ctx, key, func() (any, error) { t.Error("duplicate resolver"); return nil, nil })
 	close(release)
 	<-done
 	if !errors.Is(err, context.Canceled) {

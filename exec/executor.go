@@ -140,7 +140,7 @@ func (e *Executor) enableResolverCache(ctx context.Context, kind operationKind) 
 		return
 	}
 	if arena := lookupPathArena(ctx); arena != nil {
-		arena.resolverCache = make(map[string]resolverCacheEntry)
+		arena.resolverCache = make(map[resolverKey]resolverCacheEntry)
 	}
 }
 
@@ -587,34 +587,6 @@ func resolveThunk(value any) (any, error) {
 		return thunk()
 	default:
 		return value, nil
-	}
-}
-
-func sourceIdentity(source any) (string, bool) {
-	if source == nil {
-		return "root", true
-	}
-	v := reflect.ValueOf(source)
-	switch v.Kind() {
-	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan, reflect.Map, reflect.Func:
-		if v.IsNil() {
-			return "nil", true
-		}
-		return v.Type().String() + "@" + strconv.FormatUint(uint64(v.Pointer()), 16), true
-	case reflect.String:
-		return v.Type().String() + ":" + v.String(), true
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return v.Type().String() + ":" + strconv.FormatInt(v.Int(), 10), true
-	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return v.Type().String() + ":" + strconv.FormatUint(v.Uint(), 10), true
-	case reflect.Float32, reflect.Float64:
-		return v.Type().String() + ":" + strconv.FormatFloat(v.Float(), 'g', -1, 64), true
-	case reflect.Bool:
-		return v.Type().String() + ":" + strconv.FormatBool(v.Bool()), true
-	default:
-		// Structs and other non-addressable values have no stable identity for
-		// memoization; skip caching to stay correct.
-		return "", false
 	}
 }
 

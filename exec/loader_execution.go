@@ -78,7 +78,7 @@ func (e *Executor) executeWithLoaders(ctx context.Context, root *schema.Object, 
 		return nil, []core.Error{newFieldError(err.Error(), nil, core.Location{})}
 	}
 	if e.resolverCacheEnabled && e.queryConcurrency > 1 {
-		lookupPathArena(ctx).parallelCache = &parallelResolverCache{entries: make(map[string]*parallelResolverEntry)}
+		lookupPathArena(ctx).parallelCache = &parallelResolverCache{entries: make(map[resolverKey]*parallelResolverEntry)}
 	}
 	return e.executeBatchSelection(scoped, root, nil, doc.Selections, doc.Fragments, nil)
 }

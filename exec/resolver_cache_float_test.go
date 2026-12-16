@@ -15,7 +15,7 @@ func TestResolverCachePreservesFloatBits(t *testing.T) {
 		}
 		second, ok := resolverCacheKey(field, nil, map[string]any{"v": values[1]})
 		if !ok || first == second {
-			t.Fatalf("distinct float representations share cache: %x %x", first, second)
+			t.Fatalf("distinct float representations share cache: %x %x", first.args, second.args)
 		}
 	}
 }

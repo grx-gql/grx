@@ -9,25 +9,58 @@ import (
 	"github.com/grx-gql/grx/schema"
 )
 
-// resolverCacheKey uses field identity and a typed, length-delimited input
-// encoding. Custom runtime values are not memoized: application encoders may
-// erase distinctions that a resolver can still observe.
-func resolverCacheKey(field *schema.Field, source any, args map[string]any) (string, bool) {
-	sourceKey, ok := sourceIdentity(source)
-	if !ok {
-		return "", false
+type resolverKey struct {
+	field  *schema.Field
+	source any
+	args   string
+}
+
+// Keep source type and identity intact for the lifetime of this request.
+// Only argument containers need structural, order-independent encoding.
+func resolverCacheKey(field *schema.Field, source any, args map[string]any) (resolverKey, bool) {
+	key := resolverKey{field: field}
+	if source != nil {
+		identity, ok := sourceIdentity(source)
+		if !ok {
+			return resolverKey{}, false
+		}
+		key.source = identity
+	}
+	if len(args) == 0 {
+		if args != nil {
+			key.args = "{}"
+		}
+		return key, true
 	}
 	var scratch [256]byte
-	encoded := append(scratch[:0], "0x"...)
-	encoded = strconv.AppendUint(encoded, uint64(reflect.ValueOf(field).Pointer()), 16)
-	encoded = append(encoded, 0)
-	encoded = append(encoded, sourceKey...)
-	encoded = append(encoded, 0)
-	encoded, ok = appendResolverCacheValue(encoded, args)
+	encoded, ok := appendResolverCacheValue(scratch[:0], args)
 	if !ok {
-		return "", false
+		return resolverKey{}, false
 	}
-	return string(encoded), true
+	key.args = string(encoded)
+	return key, true
+}
+
+// Only return comparable identities. Function pointers identify code, not
+// captured values. Go also compares positive and negative zero as equal.
+func sourceIdentity(source any) (any, bool) {
+	v := reflect.ValueOf(source)
+	switch v.Kind() {
+	case reflect.Map:
+		// A Value obtained directly from the interface retains the map and its type.
+		return v, true
+	case reflect.Float32, reflect.Float64:
+		f := v.Float()
+		if math.IsNaN(f) || (f == 0 && math.Signbit(f)) {
+			return nil, false
+		}
+	case reflect.Pointer, reflect.UnsafePointer, reflect.Chan, reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	default:
+		return nil, false
+	}
+	return source, true
 }
 
 func appendResolverCacheValue(dst []byte, value any) ([]byte, bool) {
@@ -40,10 +73,7 @@ func appendResolverCacheValue(dst []byte, value any) ([]byte, bool) {
 		}
 		return append(dst, 'f'), true
 	case string:
-		dst = append(dst, 's')
-		dst = strconv.AppendInt(dst, int64(len(typed)), 10)
-		dst = append(dst, ':')
-		return append(dst, typed...), true
+		return appendResolverString(dst, typed), true
 	case int, int8, int16, int32, int64:
 		raw := reflect.ValueOf(typed)
 		dst = append(dst, byte(raw.Kind()))
@@ -79,14 +109,20 @@ func appendResolverCacheValue(dst []byte, value any) ([]byte, bool) {
 		if typed == nil {
 			return append(dst, 'M'), true
 		}
-		keys := make([]string, 0, len(typed))
+		var local [8]string
+		keys := local[:0]
+		if len(typed) > len(local) {
+			keys = make([]string, 0, len(typed))
+		}
 		for key := range typed {
 			keys = append(keys, key)
 		}
-		sort.Strings(keys)
+		if len(keys) > 1 {
+			sort.Strings(keys)
+		}
 		dst = append(dst, '{')
 		for _, key := range keys {
-			dst, _ = appendResolverCacheValue(dst, key)
+			dst = appendResolverString(dst, key)
 			var ok bool
 			dst, ok = appendResolverCacheValue(dst, typed[key])
 			if !ok {
@@ -97,4 +133,11 @@ func appendResolverCacheValue(dst []byte, value any) ([]byte, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func appendResolverString(dst []byte, value string) []byte {
+	dst = append(dst, 's')
+	dst = strconv.AppendInt(dst, int64(len(value)), 10)
+	dst = append(dst, ':')
+	return append(dst, value...)
 }
