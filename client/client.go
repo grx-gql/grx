@@ -89,6 +89,9 @@ func (c *Client) Exec(ctx context.Context, req *Request, opts ...RequestOption) 
 	if req == nil {
 		return Response{}, fmt.Errorf("client: nil request")
 	}
+	if err := requestContextError(ctx); err != nil {
+		return Response{}, err
+	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return Response{}, err
@@ -118,6 +121,9 @@ func (c *Client) PostGraphQL(ctx context.Context, body []byte, opts ...RequestOp
 	if strings.TrimSpace(c.url) == "" {
 		return nil, fmt.Errorf("client: empty endpoint URL")
 	}
+	if err := requestContextError(ctx); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -130,6 +136,27 @@ func (c *Client) PostGraphQL(ctx context.Context, body []byte, opts ...RequestOp
 	req.Header.Set("Accept", accept)
 	for _, opt := range opts {
 		opt(req)
+		// An option can cancel the caller or attach a different request context.
+		err := ctx.Err()
+		if err == nil {
+			err = req.Context().Err()
+		}
+		if err == nil {
+			continue
+		}
+		if req.Body != nil {
+			if closeErr := req.Body.Close(); closeErr != nil {
+				return nil, fmt.Errorf("%w: close unsent request body: %w", err, closeErr)
+			}
+		}
+		return nil, err
 	}
 	return c.httpClient.Do(req)
+}
+
+func requestContextError(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("client: nil context")
+	}
+	return ctx.Err()
 }

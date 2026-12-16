@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/grx-gql/grx"
 	"github.com/grx-gql/grx/client"
@@ -61,6 +62,84 @@ func TestClientExecNilRequest(t *testing.T) {
 	_, err := c.Exec(context.Background(), nil)
 	if err == nil {
 		t.Fatal("expected error for nil request")
+	}
+}
+
+func TestClientSkipsCanceledRequests(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer stop()
+	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("sent a canceled request")
+		return nil, errors.New("unexpected request")
+	})
+	c := client.New("http://example.com/graphql", client.WithHTTPClient(&http.Client{Transport: transport}))
+	// An unencodable variable makes any attempt to marshal the request observable.
+	req := &client.Request{Query: "{ ok }", Variables: map[string]any{"value": make(chan int)}}
+	var missing context.Context
+	if _, err := c.PostGraphQL(missing, nil); err == nil {
+		t.Fatal("expected nil context error")
+	}
+	for _, ctx := range []context.Context{canceled, expired} {
+		if _, err := c.Exec(ctx, req); !errors.Is(err, ctx.Err()) {
+			t.Errorf("Exec error = %v, want %v", err, ctx.Err())
+		}
+		if _, err := c.PostGraphQL(ctx, []byte(`{"query":"{ ok }"}`)); !errors.Is(err, ctx.Err()) {
+			t.Errorf("PostGraphQL error = %v, want %v", err, ctx.Err())
+		}
+	}
+}
+
+type optionBody struct {
+	io.Reader
+	closes   int
+	closeErr error
+}
+
+func (b *optionBody) Close() error {
+	b.closes++
+	return b.closeErr
+}
+
+func TestClientStopsAfterCancelingOption(t *testing.T) {
+	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("sent request canceled by an option")
+		return nil, errors.New("unexpected request")
+	})
+	c := client.New("http://example.com/graphql", client.WithHTTPClient(&http.Client{Transport: transport}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	body := &optionBody{Reader: strings.NewReader("{}")}
+	_, err := c.Exec(ctx, &client.Request{Query: "{ ok }"}, func(r *http.Request) {
+		r.Body = body
+		cancel()
+	}, func(*http.Request) { t.Error("ran option after cancellation") })
+	if !errors.Is(err, context.Canceled) || body.closes != 1 {
+		t.Fatalf("Exec error %v, body closed %d times", err, body.closes)
+	}
+
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer stop()
+	closeErr := errors.New("close failed")
+	replacement := &optionBody{Reader: strings.NewReader("{}"), closeErr: closeErr}
+	_, err = c.PostGraphQL(t.Context(), nil, func(r *http.Request) {
+		*r = *r.WithContext(expired)
+		r.Body = replacement
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, closeErr) || replacement.closes != 1 {
+		t.Fatalf("PostGraphQL error %v, body closed %d times", err, replacement.closes)
+	}
+
+	caller, abort := context.WithCancel(t.Context())
+	defer abort()
+	_, err = c.PostGraphQL(caller, nil, func(r *http.Request) {
+		*r = *r.WithContext(t.Context())
+		r.Body = nil
+		abort()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost caller cancellation: %v", err)
 	}
 }
 
