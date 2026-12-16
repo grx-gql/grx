@@ -134,14 +134,6 @@ func (s *Scalar) FormatLiteral(value any) (string, error) {
 	return FormatLiteral(literal)
 }
 
-func inputScalar(typ Type) *Scalar {
-	if required, ok := typ.(*NonNull); ok {
-		typ = required.OfType
-	}
-	scalar, _ := typ.(*Scalar)
-	return scalar
-}
-
 func validateScalarDefault(typ Type, value any) error {
 	if required, ok := typ.(*NonNull); ok {
 		if value == nil {

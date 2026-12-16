@@ -1,10 +1,38 @@
 package schema
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 )
+
+func TestScalarListFieldDefaults(t *testing.T) {
+	type code int
+	scalar := &Scalar{TypeName: "Code", ValueToLiteral: func(v any) (Literal, error) {
+		id, ok := v.(code)
+		if !ok {
+			return nil, fmt.Errorf("expected code, got %T", v)
+		}
+		return StringLiteral(fmt.Sprintf("x%d", id)), nil
+	}}
+	field := &Field{Name: "codes", Type: &List{OfType: scalar}}
+	for _, tc := range []struct {
+		value any
+		want  string
+	}{
+		{[]code{1, 2}, `["x1", "x2"]`},
+		{[1]code{3}, `["x3"]`},
+		{[]any{code(4), nil}, `["x4", null]`},
+		{code(5), `"x5"`},
+		{[]code{}, "[]"},
+	} {
+		field.DefaultValue = tc.value
+		if got := strings.TrimSpace(formatField(field, true, nil)); got != "codes: [Code] = "+tc.want {
+			t.Errorf("%T printed as %q, want default %s", tc.value, got, tc.want)
+		}
+	}
+}
 
 func TestLiteralFormat(t *testing.T) {
 	node := ObjectLiteral{"z": ListLiteral{IntLiteral(math.MinInt64), FloatLiteral(1), BooleanLiteral(true), NullLiteral{}, EnumLiteral("VALID_1")}, "a": StringLiteral("a\n\"")}
