@@ -128,6 +128,9 @@ type Config struct {
 	// operation.
 	RejectUnknownVariables bool
 
+	// ExperimentalFragmentArguments enables scoped fragment parameters and spread arguments.
+	ExperimentalFragmentArguments bool
+
 	// MaxSelectionDepth limits nested selection depth during parsing. Zero
 	// disables the limit.
 	MaxSelectionDepth int
@@ -230,6 +233,9 @@ func New(config Config) (*Server, error) {
 	}
 	if config.RejectUnknownVariables {
 		execOpts = append(execOpts, exec.WithRejectUnknownVariables())
+	}
+	if config.ExperimentalFragmentArguments {
+		execOpts = append(execOpts, exec.WithExperimentalFragmentArguments())
 	}
 	if config.MaxSelectionDepth > 0 {
 		execOpts = append(execOpts, exec.WithMaxSelectionDepth(config.MaxSelectionDepth))

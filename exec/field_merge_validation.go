@@ -115,7 +115,7 @@ func validateMergePair(s *schema.Schema, pair mergePair, fragments map[string]*f
 	if slices.Contains(stack, key) {
 		return nil
 	}
-	if key.Left == key.Right && key.LeftType == key.RightType && key.Left.Line > 0 {
+	if left.Selection == right.Selection {
 		return nil
 	}
 	stack = append(stack, key)

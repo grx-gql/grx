@@ -40,20 +40,21 @@ func directiveArgumentValue(args map[string]any, name string) (any, bool) {
 
 func validateDefinitionDirectives(s *schema.Schema, bundle documentBundle, op document, reachable map[string]bool) []validationError {
 	var errs []validationError
+	globals := variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions}
 	if len(op.Directives) > 0 {
-		errs = validateDirectives(s, selection{Directives: op.Directives, Location: op.Location}, strings.ToUpper(string(op.Kind)), variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})
+		errs = validateDirectives(s, selection{Directives: op.Directives, Location: op.Location}, strings.ToUpper(string(op.Kind)), globals)
 	}
 	for _, definition := range op.VariableDefinitions {
 		if len(definition.Directives) == 0 {
 			continue
 		}
-		errs = append(errs, validateDirectives(s, selection{Directives: definition.Directives, Location: definition.Location}, "VARIABLE_DEFINITION", variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
+		errs = append(errs, validateDirectives(s, selection{Directives: definition.Directives, Location: definition.Location}, "VARIABLE_DEFINITION", globals)...)
 	}
 	for name, fragment := range bundle.fragments {
 		if len(fragment.Directives) == 0 || !reachable[name] {
 			continue
 		}
-		errs = append(errs, validateDirectives(s, selection{Directives: fragment.Directives, Location: locationForOffset(bundle.source, fragment.NameOffset)}, "FRAGMENT_DEFINITION", variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
+		errs = append(errs, validateDirectives(s, selection{Directives: fragment.Directives, Location: locationForOffset(bundle.source, fragment.NameOffset)}, "FRAGMENT_DEFINITION", fragmentVariables(fragment, &globals))...)
 	}
 	return errs
 }

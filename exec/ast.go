@@ -20,6 +20,7 @@ type directive struct {
 
 // fragmentDef is a named fragment definition from the document.
 type fragmentDef struct {
+	Parameters    *document
 	VariableUses  []variableUse
 	Directives    []directive
 	Name          string
@@ -29,6 +30,7 @@ type fragmentDef struct {
 }
 
 type document struct {
+	parameterized       bool
 	VariableUses        []variableUse
 	Directives          []directive
 	VariableDefinitions map[string]variableDefinition

@@ -217,3 +217,29 @@ query {
 ## See also
 
 - **[Testing with the HTTP client](/guides/testing)**  -  **`httptest.Server`** plus **`client`** for integration tests against your handler.
+
+## Experimental fragment arguments
+
+Enable `grx.WithExperimentalFragmentArguments()`, set
+`server.Config.ExperimentalFragmentArguments`, or pass
+`exec.WithExperimentalFragmentArguments()` to the executor. This syntax is
+off by default and follows the experimental grammar in
+[GraphQL.js 17.0.0](https://github.com/graphql/graphql-js/blob/c7e494ad58d9aaef49a9174d886b1f322311d77f/src/language/parser.ts#L714-L758).
+
+```graphql
+fragment UserPosts($limit: Int! = 5) on User {
+  posts(first: $limit) { id title }
+}
+query Profiles($n: Int!) {
+  first: user(id: "1") { ...UserPosts(limit: $n) }
+  second: user(id: "2") { ...UserPosts }
+}
+```
+
+Each spread has its own parameters. Omission uses the fragment default.
+Explicit null is a supplied value and fails for required parameters.
+Pass local values explicitly to nested spreads. A free variable refers to
+the operation, even when an enclosing fragment declares the same name.
+Use distinct aliases when arguments would produce conflicting fields.
+`executor.PrintDocument(query)` prints compact executable syntax without
+binding variables. Comments and insignificant whitespace are removed.

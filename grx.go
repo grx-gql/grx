@@ -149,6 +149,11 @@ func WithMaxHTTPRequestBytes(n int64) Option {
 	}
 }
 
+// WithExperimentalFragmentArguments enables scoped fragment parameters and spread arguments.
+func WithExperimentalFragmentArguments() Option {
+	return func(c *server.Config) { c.ExperimentalFragmentArguments = true }
+}
+
 // WithMaxSelectionDepth sets a parse-time limit on nested selection sets.
 func WithMaxSelectionDepth(depth int) Option {
 	return func(c *server.Config) {

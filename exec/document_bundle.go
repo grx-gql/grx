@@ -33,7 +33,11 @@ func parseDocumentBundleWithLexer(e *Executor, query string, variables map[strin
 		return documentBundle{}, err
 	}
 
-	p := parser{tokens: tokens, source: source, maxDepth: maxDepth}
+	return parseExecutableTokens(e, source, tokens, variables, maxDepth)
+}
+
+func parseExecutableTokens(e *Executor, source string, tokens []token, variables map[string]any, maxDepth int) (documentBundle, error) {
+	p := parser{fragmentArguments: e != nil && e.fragmentArguments, tokens: tokens, source: source, maxDepth: maxDepth}
 
 	fragments := make(map[string]*fragmentDef)
 	var operations []document
@@ -72,6 +76,11 @@ func parseDocumentBundleWithLexer(e *Executor, query string, variables map[strin
 		return documentBundle{}, newParseError(source, 0, "document contains no operations")
 	}
 
+	if p.parameterized {
+		for i := range operations {
+			operations[i].parameterized = true
+		}
+	}
 	return documentBundle{source: source, variables: variables, hasVariableRefs: len(p.variableUses) > 0, operations: operations, fragments: fragments}, nil
 }
 

@@ -92,6 +92,9 @@ type parser struct {
 	source       string
 	maxDepth     int // 0 = unlimited
 	variableUses []variableUse
+
+	fragmentArguments bool
+	parameterized     bool
 }
 
 // parseDocument parses a GraphQL source containing one or more operations and
@@ -224,11 +227,24 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 		if fragName.kind != tokenName {
 			return selection{}, newParseError(p.source, fragName.offset, "expected fragment name, got %q", fragName.value)
 		}
+		var args map[string]any
+		if p.peek().kind == tokenParenOpen {
+			if !p.fragmentArguments {
+				return selection{}, newParseError(p.source, p.peek().offset, "fragment arguments are disabled")
+			}
+			p.parameterized = true
+			var err error
+			args, err = p.parseArguments()
+			if err != nil {
+				return selection{}, err
+			}
+		}
 		dirs, err := p.parseDirectives()
 		if err != nil {
 			return selection{}, err
 		}
 		return selection{
+			Arguments:      args,
 			FragmentSpread: fragName.value,
 			Directives:     dirs,
 			Location:       locationForOffset(p.source, fragName.offset),
@@ -299,6 +315,18 @@ func (p *parser) parseFragmentDefinition() (*fragmentDef, error) {
 	if nameTok.kind != tokenName {
 		return nil, newParseError(p.source, nameTok.offset, "expected fragment name, got %q", nameTok.value)
 	}
+	var params *document
+	if p.peek().kind == tokenParenOpen {
+		if !p.fragmentArguments {
+			return nil, newParseError(p.source, p.peek().offset, "fragment arguments are disabled")
+		}
+		p.parameterized = true
+		vars, types, defs, err := p.parseVariableDefinitions()
+		if err != nil {
+			return nil, err
+		}
+		params = &document{Variables: vars, VariableTypes: types, VariableDefinitions: defs}
+	}
 	if p.peek().kind != tokenName || p.peek().value != "on" {
 		return nil, newParseError(p.source, p.peek().offset, "expected \"on\" in fragment definition")
 	}
@@ -315,7 +343,7 @@ func (p *parser) parseFragmentDefinition() (*fragmentDef, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &fragmentDef{
+	return &fragmentDef{Parameters: params,
 		Name:          nameTok.value,
 		Directives:    dirs,
 		TypeCondition: typeTok.value,
