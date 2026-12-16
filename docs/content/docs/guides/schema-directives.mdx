@@ -63,7 +63,29 @@ Treat **`@skip(false)`** / **`@include(true)`** as no-ops; combine both on the s
 
 **`@stream`** batches list output: the resolver must return **Go slices or arrays**. **`initialCount`** is how many list elements stay in the **first** **`data`** payload; the remainder ship as **`incremental[]`** parts. **`initialCount: 0`** skips the eager prefix entirely - every element is scheduled as incremental work (see **`[completeListStreamed](https://github.com/grx-gql/grx/blob/main/exec/incremental.go)`**).
 
-**Multipart HTTP:** set **`Accept: multipart/mixed`** so **`http`** calls **[`Executor.ExecuteIncremental`](https://pkg.go.dev/github.com/grx-gql/grx/exec#Executor.ExecuteIncremental)**, wires an incremental collector, and emits **`@defer` / `@stream`** payloads over **`multipart/mixed`** (**[`writeIncremental`](https://github.com/grx-gql/grx/blob/main/http/http_transport.go)**).
+### Multipart delivery versions
+
+| HTTP Accept | Payload format |
+| --- | --- |
+| `multipart/mixed; incrementalSpec=v0.2` | ID-based delivery pinned to [GraphQL.js 17.0.0](https://github.com/graphql/graphql-js/releases/tag/v17.0.0) |
+| `multipart/mixed; deferSpec=20220824` or bare `multipart/mixed` | Legacy path-based patches |
+
+The [version parameters](https://www.apollographql.com/docs/apollo-server/workflow/requests)
+let clients migrate one request at a time. Include `application/json` to accept
+ordinary responses as well. A higher quality value wins. Zero excludes the
+format. An unsupported version alone receives HTTP 406.
+
+When using v0.2, index each `pending` entry by its opaque string ID. Store
+the absolute path and optional label. Register new pending entries before
+applying patches in that part. Merge deferred `data` relative to the stored
+path plus any `subPath`. Append streamed `items` in delivery order. Observe
+errors on both patches and `completed` records. Retire each completed ID
+and read until `hasNext` is false. A single result without pending work
+omits `hasNext`. Clients must tolerate independent patch grouping.
+
+Custom Go transports can call `exec.Executor.ExecuteIncrementalV17`. Returning
+an error from a callback or cancelling the request stops delivery. The
+legacy streaming and buffered entry points retain their original format.
 
 **Fallback JSON (`Execute`):** Without that **`Accept`** header - or inside tests invoking **`Execute` directly - the executor **does not** attach an incremental collector. **`@defer` fragments flatten eagerly** (`collectDefers = false`). **`@stream` on lists is ignored**, and the resolver’s slice is serialized in one **`completeValue` / list pass** exactly like ordinary GraphQL responses.
 

@@ -165,8 +165,11 @@ func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor
 		}
 	}()
 
-	responseType, jsonAccepted := core.NegotiateResponseContentType(r.Header.Values("Accept"))
-	multipartAccepted := acceptsMultipartMixed(r)
+	responseType, jsonQuality := core.ResponseMediaPreference(r.Header.Values("Accept"))
+	jsonAccepted := jsonQuality > 0
+	v17, modern := executor.(core.IncrementalV17Executor)
+	version := negotiateMultipart(r, modern, jsonQuality)
+	multipartAccepted := version != multipartNone
 	if !jsonAccepted && !multipartAccepted {
 		writeRequestError(r.Context(), w, core.MediaTypeJSON, nethttp.StatusNotAcceptable, fmt.Errorf("no supported response media type in Accept header"))
 		return
@@ -225,7 +228,11 @@ func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor
 		}
 
 		if ie, ok := executor.(core.IncrementalExecutor); ok && multipartAccepted && ie.HasIncrementalDirectives(gqlReq) {
-			t.writeIncremental(w, r, ie, gqlReq)
+			if version == multipartV17 {
+				writeIncrementalV17(w, r, v17, gqlReq)
+			} else {
+				t.writeIncremental(w, r, ie, gqlReq)
+			}
 			return
 		}
 
@@ -415,7 +422,20 @@ func newCompressWriter(w io.Writer, encoding string) io.WriteCloser {
 // reference implementations.
 const incrementalBoundary = "-"
 
+type multipartVersion uint8
+
+const (
+	multipartNone multipartVersion = iota
+	multipartLegacy
+	multipartV17
+)
+
 func acceptsMultipartMixed(r *nethttp.Request) bool {
+	return negotiateMultipart(r, true, 0) != multipartNone
+}
+
+func negotiateMultipart(r *nethttp.Request, modern bool, minQuality float64) multipartVersion {
+	var best multipartVersion
 	for _, raw := range r.Header.Values("Accept") {
 		for part := range strings.SplitSeq(raw, ",") {
 			mediaType, _, _ := strings.Cut(part, ";")
@@ -427,16 +447,34 @@ func acceptsMultipartMixed(r *nethttp.Request) bool {
 			if err != nil || mediaType != "multipart/mixed" {
 				continue
 			}
+			quality := 1.0
 			if raw, exists := params["q"]; exists {
-				quality, err := strconv.ParseFloat(raw, 64)
+				quality, err = strconv.ParseFloat(raw, 64)
 				if err != nil || !(quality > 0 && quality <= 1) {
 					continue
 				}
 			}
-			return true
+			if quality < minQuality || quality == minQuality && best != multipartNone {
+				continue
+			}
+			version := multipartLegacy
+			legacy, hasLegacy := params["deferspec"]
+			if spec, ok := params["incrementalspec"]; ok {
+				if spec != "v0.2" || hasLegacy || !modern {
+					continue
+				}
+				version = multipartV17
+			} else if hasLegacy && legacy != "20220824" {
+				continue
+			}
+			if quality == 1 {
+				return version
+			}
+			minQuality = quality
+			best = version
 		}
 	}
-	return false
+	return best
 }
 
 // writeIncremental streams a GraphQL incremental-delivery response as

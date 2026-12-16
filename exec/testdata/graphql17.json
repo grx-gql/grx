@@ -1,0 +1,234 @@
+[
+    {
+        "source": "{numbers @stream(initialCount:1,label:\"tail\")}",
+        "frames": [
+            {
+                "data": {
+                    "numbers": [
+                        1
+                    ]
+                },
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": [
+                            "numbers"
+                        ],
+                        "label": "tail"
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "items": [
+                            2
+                        ]
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{user{id ... @defer(label:\"info\"){name}}}",
+        "frames": [
+            {
+                "data": {
+                    "user": {
+                        "id": 1
+                    }
+                },
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": [
+                            "user"
+                        ],
+                        "label": "info"
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "name": "one"
+                        }
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{users @stream(initialCount:0){id ... @defer {name}}}",
+        "frames": [
+            {
+                "data": {
+                    "users": []
+                },
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": [
+                            "users"
+                        ]
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "pending": [
+                    {
+                        "id": "1",
+                        "path": [
+                            "users",
+                            0
+                        ]
+                    }
+                ],
+                "incremental": [
+                    {
+                        "id": "0",
+                        "items": [
+                            {
+                                "id": 1
+                            }
+                        ]
+                    },
+                    {
+                        "id": "1",
+                        "data": {
+                            "name": "one"
+                        }
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{... @defer {user{id ... @defer{name}}}}",
+        "frames": [
+            {
+                "data": {},
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "pending": [
+                    {
+                        "id": "1",
+                        "path": [
+                            "user"
+                        ]
+                    }
+                ],
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "user": {
+                                "id": 1
+                            }
+                        }
+                    },
+                    {
+                        "id": "1",
+                        "data": {
+                            "name": "one"
+                        }
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    },
+                    {
+                        "id": "1"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{user{id} ... @defer {user{name}}}",
+        "frames": [
+            {
+                "data": {
+                    "user": {
+                        "id": 1
+                    }
+                },
+                "pending": [
+                    {
+                        "id": "0",
+                        "path": []
+                    }
+                ],
+                "hasNext": true
+            },
+            {
+                "hasNext": false,
+                "incremental": [
+                    {
+                        "id": "0",
+                        "data": {
+                            "name": "one"
+                        },
+                        "subPath": [
+                            "user"
+                        ]
+                    }
+                ],
+                "completed": [
+                    {
+                        "id": "0"
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "source": "{numbers @stream(initialCount:3)}",
+        "frames": [
+            {
+                "data": {
+                    "numbers": [
+                        1,
+                        2
+                    ]
+                }
+            }
+        ]
+    }
+]

@@ -17,7 +17,8 @@ type pathArena struct {
 	selectionPlans selectionPlanCache
 	// collector is non-nil only while an incremental-delivery request is in
 	// flight; it gathers deferred/streamed work without per-field ctx lookups.
-	collector *incrementalCollector
+	collector      *incrementalCollector
+	incrementalV17 bool
 	// resolverCache memoizes raw resolver outputs within a single query
 	// request when WithResolverCache is enabled; nil disables memoization.
 	resolverCache map[string]resolverCacheEntry
@@ -40,6 +41,7 @@ func withPathArena(ctx context.Context) context.Context {
 	a := pathArenaPool.Get().(*pathArena)
 	a.buf = a.buf[:0]
 	a.collector = nil
+	a.incrementalV17 = false
 	a.batch = nil
 	a.resolverCache = nil
 	a.parallelCache = nil

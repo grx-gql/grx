@@ -159,6 +159,11 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		}
 	}
 
+	if n-initialCount > 1 && arena != nil && arena.incrementalV17 {
+		cursor := &sliceStream{raw: raw, index: initialCount}
+		collector.addStreamItem(ctx, itemType, cursor, selections, fragments, appendPath(path, initialCount), label)
+		return items, errs
+	}
 	for index := initialCount; index < n; index++ {
 		collector.addStreamItem(ctx, itemType, raw.Index(index).Interface(), selections, fragments, clonePath(extendAppendedPath(arena, path, index)), label)
 	}
@@ -191,6 +196,10 @@ func (e *Executor) ExecuteIncremental(ctx context.Context, req core.Request) (co
 // @defer/@stream work. Callbacks run synchronously while execution state is alive;
 // callback errors and context cancellation stop all remaining work.
 func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Request, emitInitial func(core.Response) error, emitPatch func(core.IncrementalPayload, bool) error) error {
+	return e.executeIncrementalStream(ctx, req, emitInitial, emitPatch, nil)
+}
+
+func (e *Executor) executeIncrementalStream(ctx context.Context, req core.Request, emitInitial func(core.Response) error, emitPatch func(core.IncrementalPayload, bool) error, delivery *v17Delivery) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -205,6 +214,7 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 	defer recyclePathArena(ctx)
 	if arena := lookupPathArena(ctx); arena != nil {
 		arena.collector = collector
+		arena.incrementalV17 = delivery != nil
 	}
 	e.enableResolverCache(ctx, doc.Kind)
 
@@ -230,6 +240,9 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 	initial = e.sendResponse(ctx, initial)
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if delivery != nil {
+		return e.deliverV17(ctx, collector, initial, delivery)
 	}
 	if err := emitInitial(initial); err != nil {
 		return err
