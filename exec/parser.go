@@ -242,10 +242,10 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 			}, nil
 		}
 		fragName := p.next()
+		location := p.location(fragName.offset)
 		if fragName.kind != tokenName {
 			return selection{}, newParseError(p.source, fragName.offset, "expected fragment name, got %q", fragName.value)
 		}
-		location := p.location(fragName.offset)
 		dirs, err := p.parseDirectives()
 		if err != nil {
 			return selection{}, err
