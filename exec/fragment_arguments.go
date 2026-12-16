@@ -2,6 +2,7 @@ package exec
 
 import (
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/grx-gql/grx/schema"
@@ -169,8 +170,12 @@ func (f fragmentInputs) expand(sels []selection, fragments map[string]*fragmentD
 		resolve = f.bind
 	}
 	for i, sel := range sels {
-		if f.globals != nil {
+		if f.globals != nil && len(sel.Directives) != 0 {
 			sel.Directives = transformDirectiveValues(sel.Directives, resolve)
+			if skip, include, err := evalSkipInclude(sel.Directives); err == nil && (skip || !include) {
+				out[i] = excludedSelection(sel, fragments)
+				continue
+			}
 		}
 		child := f
 		if sel.isFragmentSpread() {
@@ -191,10 +196,7 @@ func (f fragmentInputs) expand(sels []selection, fragments map[string]*fragmentD
 					}
 				}
 			}
-			sel.InlineFragmentOn = fd.TypeCondition
-			sel.FragmentSpread = ""
-			sel.Arguments = nil
-			sel.Selections = fd.Selections
+			sel = inlineSpread(sel, fd)
 		} else {
 			sel.Arguments = transformInputValueMap(sel.Arguments, resolve)
 		}
@@ -206,6 +208,36 @@ func (f fragmentInputs) expand(sels []selection, fragments map[string]*fragmentD
 		out[i] = sel
 	}
 	return out, nil
+}
+
+func inlineSpread(sel selection, fd *fragmentDef) selection {
+	sel.InlineFragmentOn = fd.TypeCondition
+	sel.FragmentSpread = ""
+	sel.Arguments = nil
+	sel.Selections = fd.Selections
+	return sel
+}
+
+// Preserve the expanded shape for document limits without binding arguments
+// or evaluating directives inside a branch that cannot run.
+func excludedSelection(sel selection, fragments map[string]*fragmentDef) selection {
+	if sel.isFragmentSpread() {
+		sel = inlineSpread(sel, fragments[sel.FragmentSpread])
+	}
+	var children []selection
+	for i, child := range sel.Selections {
+		if !child.isFragmentSpread() && len(child.Selections) == 0 {
+			continue
+		}
+		if children == nil {
+			children = slices.Clone(sel.Selections)
+		}
+		children[i] = excludedSelection(child, fragments)
+	}
+	if children != nil {
+		sel.Selections = children
+	}
+	return sel
 }
 
 func validateExpandedMerges(s *schema.Schema, parent schema.Type, sels []selection) []validationError {

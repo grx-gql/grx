@@ -109,6 +109,20 @@ func TestFragmentArgumentIncremental(t *testing.T) {
 			t.Fatal(string(data), err)
 		}
 	}
+
+	skipped := core.Request{
+		Query: `query($v:String="x") { a:child @skip(if:true) {...F(v:$v)} b:child {...F(v:"kept") @defer(label:"later")} }
+fragment F($v:String!) on Child {echo(value:$v)}`,
+		Variables: map[string]any{"v": nil},
+	}
+	initial, patches := e.ExecuteIncremental(t.Context(), skipped)
+	if len(initial.Errors) != 0 || len(patches) != 1 || patches[0].Label != "later" || len(patches[0].Errors) != 0 {
+		t.Fatal(initial, patches)
+	}
+	data, err := json.Marshal([]any{initial.Data, patches[0].Data})
+	if err != nil || string(data) != `[{"b":{}},{"echo":"kept"}]` {
+		t.Fatal(string(data), err)
+	}
 }
 
 func TestFragmentStreamAndPrint(t *testing.T) {
@@ -222,4 +236,42 @@ func TestFragmentRequiredDefaultDistinguishesNull(t *testing.T) {
 		t.Fatal(r)
 	}
 	assertScopedVariableResponse(t, e, core.Request{Query: query, Variables: map[string]any{"v": "supplied"}}, `{"data":{"echo":"supplied"}}`)
+}
+
+func TestFragmentExcludedBindings(t *testing.T) {
+	const op = `query($v:String="V",$condition:Boolean!){keep:echo `
+	const leaf = ` } fragment F($v:String!) on Query {echo(value:$v)}`
+	for _, query := range []string{
+		op + `...F(v:$v) @skip(if:$condition)` + leaf,
+		op + `... @skip(if:$condition) {...F(v:$v)}` + leaf,
+		op + `...Parent(hide:$condition)` + leaf + ` fragment Parent($hide:Boolean!) on Query {...F(v:$v) @skip(if:$hide)}`,
+		op + `...Parent(hide:$condition)` + leaf + ` fragment Parent($hide:Boolean!) on Query {... @skip(if:$hide) {...F(v:$v)}}`,
+	} {
+		e := scopedVariableExecutor(t, WithExperimentalFragmentArguments(), WithDocumentCache(1))
+		for _, directive := range []string{"skip", "include"} {
+			q := strings.ReplaceAll(query, "@skip", "@"+directive)
+			exclude := directive == "skip"
+			skipped := core.Request{Query: q, Variables: map[string]any{"condition": exclude, "v": nil}}
+			assertScopedVariableResponse(t, e, skipped, `{"data":{"keep":"field-default"}}`)
+			assertScopedVariableResponse(t, e, core.Request{Query: q, Variables: map[string]any{"condition": !exclude}}, `{"data":{"keep":"field-default","echo":"V"}}`)
+			r := e.Execute(t.Context(), core.Request{Query: q, Variables: map[string]any{"condition": !exclude, "v": nil}})
+			if r.Data != nil || len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, "expects non-null argument") {
+				t.Fatalf("%s: expected required argument error, got %+v", q, r)
+			}
+			assertScopedVariableResponse(t, e, skipped, `{"data":{"keep":"field-default"}}`)
+		}
+	}
+}
+
+func TestFragmentExcludedValidation(t *testing.T) {
+	e := scopedVariableExecutor(t, WithExperimentalFragmentArguments(), WithMaxSelectionCount(2))
+	for _, tc := range []struct{ query, want string }{
+		{`{...F @skip(if:true)} fragment F($v:String!) on Query {echo(value:$v)}`, "Missing required argument"},
+		{`{...F(v:"x") @skip(if:true)} fragment F($v:String!) on Query {...G(v:$v)} fragment G($v:String!) on Query {echo(value:$v)}`, "selection count 3 exceeds limit of 2"},
+	} {
+		r := e.Execute(t.Context(), core.Request{Query: tc.query})
+		if len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, tc.want) {
+			t.Errorf("%s: expected %q, got %+v", tc.query, tc.want, r)
+		}
+	}
 }
