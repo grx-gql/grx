@@ -513,9 +513,19 @@ func (p *parser) parseVariableDefinitions() ([]string, map[string]string, map[st
 				return nil, nil, nil, err
 			}
 		}
-		definition.Directives, err = p.parseDirectives()
-		if err != nil {
-			return nil, nil, nil, err
+		if p.peek().kind == tokenAt {
+			useStart := len(p.variableUses)
+			definition.Directives, err = p.parseDirectives()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if len(p.variableUses) > useStart {
+				use := p.variableUses[useStart]
+				return nil, nil, nil, parseError{
+					message:   fmt.Sprintf("variable definition directives require constant arguments, found $%s", use.Name),
+					locations: []core.Location{use.Location},
+				}
+			}
 		}
 		variables = append(variables, name.value)
 		variableTypes[name.value] = typeRef
