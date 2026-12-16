@@ -440,6 +440,30 @@ func TestBuilderResolverCoercesArgumentShapes(t *testing.T) {
 	}
 }
 
+func TestNumericDefaultBounds(t *testing.T) {
+	b := &Builder{}
+	for _, tc := range []struct {
+		target  reflect.Type
+		valid   string
+		invalid string
+	}{
+		{reflect.TypeFor[int8](), "127", "128"},
+		{reflect.TypeFor[*int16](), "-32768", "-32769"},
+		{reflect.TypeFor[int64](), "2147483647", "2147483648"},
+		{reflect.TypeFor[int](), "-2147483648", "-2147483649"},
+		{reflect.TypeFor[float32](), "3.4e38", "3.5e38"},
+		{reflect.TypeFor[float64](), "1.5", "NaN"},
+		{reflect.TypeFor[float64](), "0", "+Inf"},
+	} {
+		if _, err := b.parseDefaultValue(tc.target, tc.valid); err != nil {
+			t.Errorf("%v default %s: %v", tc.target, tc.valid, err)
+		}
+		if got, err := b.parseDefaultValue(tc.target, tc.invalid); err == nil {
+			t.Errorf("%v accepted default %s as %v", tc.target, tc.invalid, got)
+		}
+	}
+}
+
 func TestBuilderInternalHelperBranches(t *testing.T) {
 	b, err := newBuilder(Config{
 		Scalars: []ScalarConfig{{
