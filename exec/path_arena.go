@@ -19,6 +19,7 @@ type pathArena struct {
 	// flight; it gathers deferred/streamed work without per-field ctx lookups.
 	collector      *incrementalCollector
 	incrementalV17 bool
+	projections    v17Projections
 	// resolverCache memoizes raw resolver outputs within a single query
 	// request when WithResolverCache is enabled; nil disables memoization.
 	resolverCache map[string]resolverCacheEntry

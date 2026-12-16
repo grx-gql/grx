@@ -67,14 +67,19 @@ type incrementalWork struct {
 	path          []any
 	label         string
 
-	// stream item work
+	// Stream items carry a value or cursor. For a deferred v17 projection,
+	// itemVal holds the scope shared by all parts of the fragment.
 	stream   bool
 	itemType schema.Type
 	itemVal  any
 }
 
 func (c *incrementalCollector) addDefer(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any, label string) {
-	c.work = append(c.work, incrementalWork{
+	c.work = append(c.work, deferredWork(ctx, object, source, selections, fragments, path, label))
+}
+
+func deferredWork(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any, label string) incrementalWork {
+	return incrementalWork{
 		loaderContext: ctx,
 		object:        object,
 		source:        source,
@@ -82,7 +87,7 @@ func (c *incrementalCollector) addDefer(ctx context.Context, object *schema.Obje
 		fragments:     fragments,
 		path:          path,
 		label:         label,
-	})
+	}
 }
 
 func (c *incrementalCollector) addStreamItem(ctx context.Context, itemType schema.Type, item any, selections []selection, fragments map[string]*fragmentDef, path []any, label string) {
@@ -215,6 +220,10 @@ func (e *Executor) executeIncrementalStream(ctx context.Context, req core.Reques
 	if arena := lookupPathArena(ctx); arena != nil {
 		arena.collector = collector
 		arena.incrementalV17 = delivery != nil
+		if delivery != nil {
+			delivery.arena = arena
+			defer arena.projections.reset()
+		}
 	}
 	e.enableResolverCache(ctx, doc.Kind)
 

@@ -42,7 +42,7 @@ func TestV17ReferenceFixtures(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixtures); err != nil {
 		t.Fatal(err)
 	}
-	if len(fixtures) != 6 {
+	if len(fixtures) != 16 {
 		t.Fatal(len(fixtures))
 	}
 	e := protocolExecutor(t, []any{1, 2})
