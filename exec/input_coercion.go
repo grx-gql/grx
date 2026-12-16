@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"strconv"
 
 	"github.com/grx-gql/grx/schema"
 )
@@ -214,11 +215,21 @@ func coerceFloatInput(raw any) (any, error) {
 func coerceIDInput(raw any) (any, error) {
 	switch value := raw.(type) {
 	case string:
-		return value, nil
+		return raw, nil
+	case float64:
+		// JSON variables decode as float64. Outside this range adjacent IDs
+		// can decode to the same number, so require the original digits.
+		if value <= -(1<<53) || value >= 1<<53 {
+			return nil, fmt.Errorf("ID outside the safe JSON integer range, send it as a string")
+		}
+		if math.Trunc(value) != value {
+			return nil, fmt.Errorf("expected ID as a string or integer")
+		}
+		return strconv.FormatInt(int64(value), 10), nil
 	case int, int8, int16, int32, int64:
-		return fmt.Sprint(reflect.ValueOf(raw).Int()), nil
-	case uint, uint8, uint16, uint32:
-		return fmt.Sprint(reflect.ValueOf(raw).Uint()), nil
+		return strconv.FormatInt(reflect.ValueOf(raw).Int(), 10), nil
+	case uint, uint8, uint16, uint32, uint64:
+		return strconv.FormatUint(reflect.ValueOf(raw).Uint(), 10), nil
 	default:
 		return nil, fmt.Errorf("expected ID, got %T", raw)
 	}
