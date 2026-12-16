@@ -58,6 +58,29 @@ type incrementalCollector struct {
 	work []incrementalWork
 }
 
+func (c *incrementalCollector) mark() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.work)
+}
+
+func (c *incrementalCollector) discardNullList(result *any, mark int) {
+	if *result == nil {
+		c.discardFrom(mark)
+	}
+}
+
+// Completion appends child work in order. A null parent invalidates just the
+// suffix queued since its completion started.
+func (c *incrementalCollector) discardFrom(mark int) {
+	if c == nil {
+		return
+	}
+	clear(c.work[mark:])
+	c.work = c.work[:mark]
+}
+
 type incrementalWork struct {
 	loaderContext context.Context
 	object        *schema.Object
@@ -129,8 +152,11 @@ func listItemType(t schema.Type) (schema.Type, bool) {
 // completeListStreamed completes the first initialCount items of a @stream'd
 // list inline and registers each remaining item with the collector for delivery
 // as a subsequent incremental payload.
-func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any, initialCount int, label string, collector *incrementalCollector) (any, []core.Error) {
+func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any, initialCount int, label string, collector *incrementalCollector) (result any, failures []core.Error) {
 	arena := lookupPathArena(ctx)
+	if collector != nil {
+		defer collector.discardNullList(&result, len(collector.work))
+	}
 	raw := reflect.ValueOf(value)
 	if raw.Kind() == reflect.Pointer {
 		raw = raw.Elem()
@@ -218,6 +244,7 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 	initial := core.Response{Errors: fieldErrors}
 	if data == nil && len(fieldErrors) > 0 {
 		initial.DataNull = true
+		collector.work = nil
 	} else {
 		initial.Data = data
 	}
