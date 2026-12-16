@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/grx-gql/grx/core"
@@ -71,11 +72,10 @@ func (e *Executor) prepareSelectedField(ctx context.Context, object *schema.Obje
 			ParentType: object.Name(),
 			ReturnType: field.Type.Name(),
 		}
-	}
-	for _, hook := range e.Plugins {
-		if err := hook.FieldResolveStart(ctx, fieldCtx); err != nil {
-			e.notifyError(ctx, err)
-			return resolvedField{key: key, errors: []core.Error{newFieldError(e.maskError(err, true).Error(), fieldPath, selected.Location)}, wire: true}
+		if len(e.Plugins) != 0 {
+			if err := e.notifyFieldStart(ctx, fieldCtx); err != nil {
+				return resolvedField{key: key, errors: []core.Error{newFieldError(err.Error(), fieldPath, selected.Location)}, wire: true}
+			}
 		}
 	}
 
@@ -99,6 +99,25 @@ func (e *Executor) prepareSelectedField(ctx context.Context, object *schema.Obje
 	}
 
 	return resolvedField{key: key, field: field, value: value, errors: resolverMsgs, wire: true, path: fieldPath, fieldContext: fieldCtx, start: fieldStart, resolverError: resolverErr}
+}
+
+func (e *Executor) notifyFieldStart(ctx context.Context, field plugins.FieldContext) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("panic during GraphQL field resolution: %v", rec)
+			e.notifyError(ctx, fmt.Errorf("panic stack: %s", debug.Stack()))
+		}
+		if err != nil {
+			e.notifyError(ctx, err)
+			err = e.maskError(err, true)
+		}
+	}()
+	for _, hook := range e.Plugins {
+		if err := hook.FieldResolveStart(ctx, field); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Executor) completeResolvedField(ctx context.Context, selected selection, fragments map[string]*fragmentDef, arena *pathArena, result *resolvedField) (string, any, []core.Error, bool) {
