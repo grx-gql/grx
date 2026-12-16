@@ -96,6 +96,9 @@ func (e *Executor) Execute(ctx context.Context, req core.Request) (response core
 		}
 	}()
 
+	if err := ctx.Err(); err != nil {
+		return e.failResponse(ctx, err)
+	}
 	preparedCtx, root, doc, short := e.prepareExecution(ctx, req)
 	ctx = preparedCtx
 	if short != nil {
