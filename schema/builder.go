@@ -748,6 +748,14 @@ func (b *Builder) graphQLType(goType reflect.Type) (Type, error) {
 		return &List{OfType: itemType}, nil
 	}
 
+	if baseType.Kind() == reflect.Func && baseType.Implements(reflect.TypeFor[ListSource]()) {
+		elem := reflect.Zero(baseType).Interface().(ListSource).listElement()
+		item, err := b.graphQLType(elem)
+		if err != nil {
+			return nil, err
+		}
+		return &List{OfType: item}, nil
+	}
 	switch baseType.Kind() {
 	case reflect.String:
 		return stringScalar, nil

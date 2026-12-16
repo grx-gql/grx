@@ -136,6 +136,16 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		raw = raw.Elem()
 	}
 	if raw.Kind() != reflect.Slice && raw.Kind() != reflect.Array {
+		if raw.Kind() == reflect.Func {
+			if source, ok := raw.Interface().(schema.ListSource); ok {
+				items, errs := e.completeSequence(ctx, source, incrementalWork{itemType: itemType, selections: selections, fragments: fragments, path: path, label: label}, initialCount, collector)
+				if items == nil {
+					return nil, errs
+				}
+				return items, errs
+			}
+		}
+
 		// Not a list after all; fall back to normal completion.
 		return e.completeValue(ctx, &schema.List{OfType: itemType}, value, selections, fragments, path)
 	}
@@ -176,13 +186,18 @@ func (e *Executor) ExecuteIncremental(ctx context.Context, req core.Request) (co
 		initial = response
 		return nil
 	}, func(payload core.IncrementalPayload, _ bool) error {
-		payloads = append(payloads, payload)
+		if !payload.IsStreamEnd() {
+			payloads = append(payloads, payload)
+		}
 		return nil
 	})
 	if err != nil {
 		initial.Errors = append(initial.Errors, core.NewRequestError(err))
 		hasNext := false
 		initial.HasNext = &hasNext
+	}
+	if initial.HasNext != nil && len(payloads) == 0 {
+		*initial.HasNext = false
 	}
 	return initial, payloads
 }
@@ -203,6 +218,7 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 	collector := &incrementalCollector{}
 	ctx = withPathArena(ctx)
 	defer recyclePathArena(ctx)
+	defer collector.stopSequences()
 	if arena := lookupPathArena(ctx); arena != nil {
 		arena.collector = collector
 	}
@@ -244,8 +260,20 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 		}
 		item := collector.work[0]
 		collector.work[0] = incrementalWork{}
-		collector.work = collector.work[1:]
-		payload := e.runIncrementalWork(ctx, item)
+		if len(collector.work) == 1 && item.stream {
+			collector.work = collector.work[:0]
+		} else {
+			collector.work = collector.work[1:]
+		}
+		var payload core.IncrementalPayload
+		if cursor, ok := item.itemVal.(*sequenceCursor); ok {
+			payload = e.advanceSequence(ctx, collector, item, cursor)
+			if payload.IsStreamEnd() && len(collector.work) > 0 {
+				continue
+			}
+		} else {
+			payload = e.runIncrementalWork(ctx, item)
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -312,6 +340,8 @@ func incrementalWorkOutsidePath(work []incrementalWork, path []any) []incrementa
 	for _, item := range work {
 		if !incrementalPathContains(path, item.path) {
 			remaining = append(remaining, item)
+		} else if cursor, ok := item.itemVal.(*sequenceCursor); ok {
+			cursor.stop()
 		}
 	}
 	return remaining

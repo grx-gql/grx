@@ -702,6 +702,16 @@ func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value
 		raw = raw.Elem()
 	}
 	if raw.Kind() != reflect.Slice && raw.Kind() != reflect.Array {
+		if raw.Kind() == reflect.Func {
+			if source, ok := raw.Interface().(schema.ListSource); ok {
+				items, errs := e.completeSequence(ctx, source, incrementalWork{itemType: itemType, selections: selections, fragments: fragments, path: path}, 0, nil)
+				if items == nil {
+					return nil, errs
+				}
+				return items, errs
+			}
+		}
+
 		err := fmt.Errorf("expected list value, got %T", value)
 		e.notifyError(ctx, err)
 		return nil, []core.Error{newFieldError(e.maskError(err, true).Error(), path, core.Location{})}

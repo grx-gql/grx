@@ -174,8 +174,15 @@ type IncrementalStreamExecutor interface {
 
 	// ExecuteIncrementalStream calls emitInitial once, before completing deferred
 	// work, then emitPatch for each patch. hasNext reports whether work remains.
+	// A final IsStreamEnd marker signals exhaustion without a data patch.
 	// Callbacks run synchronously; their errors are returned unchanged and stop
 	// execution. Context cancellation also stops pending work and returns ctx.Err().
 	// GraphQL execution errors are delivered inside responses and patches.
 	ExecuteIncrementalStream(ctx context.Context, req Request, emitInitial func(Response) error, emitPatch func(IncrementalPayload, bool) error) error
+}
+
+// IsStreamEnd identifies the terminal callback for a lazy list whose length
+// was unknown when its last item was sent. Emit only hasNext:false.
+func (p IncrementalPayload) IsStreamEnd() bool {
+	return p.Items != nil && len(p.Items) == 0 && !p.ItemsNull && p.Data == nil && len(p.Errors) == 0 && len(p.Path) == 0 && p.Label == "" && len(p.Extensions) == 0
 }

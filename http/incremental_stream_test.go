@@ -169,3 +169,24 @@ func TestIncrementalHTTPInitialEncodingFailure(t *testing.T) {
 		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body)
 	}
 }
+
+type sequenceHTTPQuery struct{}
+
+func (sequenceHTTPQuery) Items() schema.Sequence[int] {
+	return func(yield func(int, error) bool) { yield(1, nil) }
+}
+
+func TestSequenceMultipartEnd(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: sequenceHTTPQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := postGraphQLRequest("/graphql", `{"query":"{items @stream(initialCount:0)}"}`)
+	req.Header.Set("Accept", "multipart/mixed")
+	rec := httptest.NewRecorder()
+	grxhttp.New().Serve(rec, req, exec.New(s, nil))
+	body := rec.Body.String()
+	if !strings.Contains(body, `"items":[1]`) || !strings.Contains(body, `{"hasNext":false}`) || strings.Count(body, `"incremental"`) != 1 {
+		t.Fatal(body)
+	}
+}

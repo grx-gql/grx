@@ -67,6 +67,42 @@ func (Query) User(args UserArgs) (*User, error)
 (typically `*T` returns)  -  for `*T` results, returning `nil, nil` produces
 a `null` field; for required (`T`) results, the zero value is sent as-is.
 
+## Lazy list resolvers
+
+GRX targets Go 1.25. A resolver can return `schema.Sequence[T]`, a named
+function with the shape of `iter.Seq2[T, error]`. Existing slice and array
+resolvers work unchanged.
+
+```go
+func (Query) Numbers(ctx context.Context) schema.Sequence[int] {
+    return func(yield func(int, error) bool) {
+        for i := range 1000 {
+            if ctx.Err() != nil || !yield(i, nil) {
+                return
+            }
+        }
+    }
+}
+```
+
+Open resources inside the producer and defer their cleanup there. Yield in
+order on the calling goroutine and return immediately when yield returns
+false. Blocking reads must observe the resolver context. With resolver caching,
+each alias can iterate the same function independently, even concurrently.
+Keep per-iteration state inside the function.
+
+A yielded error occupies one index and discards the accompanying value.
+Nullable items become null and later items can still arrive. A required item
+failure stops iteration and nulls the list. A nil function represents null,
+and a producer that yields nothing represents an empty list.
+
+Ordinary execution collects completed results. With `@stream(initialCount: 1)`
+the executor pulls at most one item before the first response. It resumes
+only after the consumer accepts each response. An unknown length can require
+a final multipart part containing only `{"hasNext":false}`. Custom streaming
+transports should check `payload.IsStreamEnd()` for this terminal callback.
+Use slices for small in-memory results or to batch loader keys across items.
+
 ## Context
 
 `ctx` is the per-request context. It carries:
