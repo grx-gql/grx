@@ -114,7 +114,12 @@ func (e *Executor) completeResolvedField(ctx context.Context, selected selection
 		if active, initialCount, label := streamDirective(selected.Directives); active {
 			if itemType, ok := listItemType(field.Type); ok {
 				resolved, nestedErrors = e.completeListStreamed(ctx, itemType, value, selected.Selections, fragments, fieldPath, initialCount, label, collector)
-				streamed = true
+				if resolved == nil && len(nestedErrors) == 0 {
+					// A nil sequence still needs the outer list's nullability check.
+					value = nil
+				} else {
+					streamed = true
+				}
 			}
 		}
 	}

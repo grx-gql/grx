@@ -37,6 +37,7 @@ type Executor struct {
 	Schema               *schema.Schema
 	Plugins              []plugins.Plugin
 	disableIntrospection bool
+	allowPartialData     bool
 	maxSelectionDepth    int
 	maxSelectionCount    int
 	maxAliasCount        int
@@ -480,10 +481,8 @@ func isNullableGraphQLType(t schema.Type) bool {
 
 func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any) (*core.OrderedObject, []core.Error) {
 	arena := lookupPathArena(ctx)
-	collector := (*incrementalCollector)(nil)
-	if arena != nil {
-		collector = arena.collector
-	}
+	collector := arenaCollector(arena)
+	mark := collector.mark()
 
 	flat, defers, flatErrs := e.prepareSelections(arena, object, selections, fragments)
 	var errors []core.Error
@@ -509,6 +508,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 				if arena != nil && arena.batch != nil && e.queryConcurrency > 1 && len(path) == 0 {
 					nullRoot = true
 				} else {
+					collector.discardFrom(mark)
 					return nil, errors
 				}
 			}
@@ -519,6 +519,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 		data.Set(key, value)
 	}
 	if nullRoot {
+		collector.discardFrom(mark)
 		return nil, errors
 	}
 	return finalizeSelectionObject(data, errors)
@@ -694,14 +695,27 @@ func (e *Executor) completeObjectValue(ctx context.Context, object *schema.Objec
 	return data, errs
 }
 
-func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (any, []core.Error) {
+func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (result any, failures []core.Error) {
 	arena := lookupPathArena(ctx)
+	if collector := arenaCollector(arena); collector != nil {
+		defer collector.discardNullList(&result, len(collector.work))
+	}
 
 	raw := reflect.ValueOf(value)
 	if raw.Kind() == reflect.Pointer {
 		raw = raw.Elem()
 	}
 	if raw.Kind() != reflect.Slice && raw.Kind() != reflect.Array {
+		if raw.Kind() == reflect.Func {
+			if source, ok := raw.Interface().(schema.ListSource); ok {
+				items, errs := e.completeSequence(ctx, source, incrementalWork{itemType: itemType, selections: selections, fragments: fragments, path: path}, 0, nil)
+				if items == nil {
+					return nil, errs
+				}
+				return items, errs
+			}
+		}
+
 		err := fmt.Errorf("expected list value, got %T", value)
 		e.notifyError(ctx, err)
 		return nil, []core.Error{newFieldError(e.maskError(err, true).Error(), path, core.Location{})}

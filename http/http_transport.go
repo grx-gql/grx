@@ -464,6 +464,9 @@ func (t *Transport) writeIncremental(w nethttp.ResponseWriter, r *nethttp.Reques
 		return writeMultipartPart(w, initialJSON)
 	}
 	emitPatch := func(payload core.IncrementalPayload, hasNext bool) error {
+		if !hasNext && payload.IsStreamEnd() {
+			return writeMultipartPart(w, []byte(`{"hasNext":false}`))
+		}
 		body, err := (core.Response{Incremental: []core.IncrementalPayload{payload}, HasNext: &hasNext}).MarshalJSON()
 		if err != nil {
 			return err
