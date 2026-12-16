@@ -10,6 +10,15 @@ Published versions use section titles that match
 headings such as **`### ✨ Added`**, **`### 🐛 Fixed`**, **`### 📚 Documentation`**, … —
 see **`release-please-config.json`**). This file **`CHANGELOG.md`** is the changelog; browse it **[on GitHub](https://github.com/grx-gql/grx/blob/main/CHANGELOG.md)** (the docs site no longer duplicates it).
 
+## [0.9.3](https://github.com/grx-gql/grx/compare/v0.9.2...v0.9.3) (2026-12-16)
+
+
+### 🐛 Fixed
+
+* **exec:** discard deferred work under null initial results ([#153](https://github.com/grx-gql/grx/issues/153)) ([1759f47](https://github.com/grx-gql/grx/commit/1759f47624ccf93e3632e420be4f3395a6353c4f))
+* **exec:** report validation errors at their definitions ([#181](https://github.com/grx-gql/grx/issues/181)) ([0e88c95](https://github.com/grx-gql/grx/commit/0e88c959c4191d815fdbf06f6a29425ea9ea2e0e))
+* **exec:** require constant arguments on variable definition directives ([#198](https://github.com/grx-gql/grx/issues/198)) ([7fd41e7](https://github.com/grx-gql/grx/commit/7fd41e7d912b2c4507580f9ca6ce6a9d64762c88))
+
 ## [0.9.2](https://github.com/grx-gql/grx/compare/v0.9.1...v0.9.2) (2026-12-16)
 
 
