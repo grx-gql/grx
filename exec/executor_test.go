@@ -2068,3 +2068,33 @@ func TestResolveThunkPassthrough(t *testing.T) {
 		t.Fatalf("thunk: v=%v err=%v", v, err)
 	}
 }
+
+func TestSubscriptionRejectsTypedNilChannel(t *testing.T) {
+	req := core.Request{Query: `subscription { alias: userCreated { id } }`}
+	e := newTestSubscriptionExecutor(t, nil)
+	stream, err := e.Subscribe(t.Context(), req)
+	if stream != nil || err == nil || !strings.Contains(err.Error(), "userCreated") || !strings.Contains(err.Error(), "nil channel") {
+		t.Fatalf("typed nil channel returned stream=%v, error=%v", stream, err)
+	}
+	stream, err = New(e.Schema, nil, WithClientErrorMasking("hidden")).Subscribe(t.Context(), req)
+	if stream != nil || err == nil || err.Error() != "hidden" {
+		t.Fatalf("expected masked source error, got stream=%v, error=%v", stream, err)
+	}
+}
+
+func TestSubscriptionAcceptsAlreadyClosedChannel(t *testing.T) {
+	source := make(chan *testUser)
+	close(source)
+	stream, err := newTestSubscriptionExecutor(t, source).Subscribe(t.Context(), core.Request{Query: `subscription { userCreated { id } }`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, ok := <-stream:
+		if ok {
+			t.Fatal("received event from closed source")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("closed source did not close its response stream")
+	}
+}
