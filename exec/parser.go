@@ -918,10 +918,39 @@ func readString(input string, start int) (string, int, error) {
 	return "", 0, fmt.Errorf("unterminated string literal")
 }
 
+// Find the closing quote without reserving space for subsequent tokens.
+// Near the end of the source, stop sizing after an escaped quote rather
+// than repeatedly scanning a short suffix that will be decoded anyway.
+func escapedStringSize(input string, escapeAt int) int {
+	for pos := escapeAt; pos < len(input); {
+		i := strings.IndexByte(input[pos:], '"')
+		if i < 0 {
+			break
+		}
+		quote := pos + i
+		j := quote
+		for j > pos && input[j-1] == '\\' {
+			j--
+		}
+		if (quote-j)%2 == 0 {
+			return quote
+		}
+		pos = quote + 1
+		if len(input)-pos <= 512 {
+			break
+		}
+	}
+	return len(input)
+}
+
 func readStringSlow(input string, contentStart, escapeAt int) (string, int, error) {
 	n := len(input)
 	var b strings.Builder
-	b.Grow(n - contentStart)
+	size := n - contentStart
+	if n-escapeAt > 16 {
+		size = escapedStringSize(input[contentStart:], escapeAt-contentStart)
+	}
+	b.Grow(size)
 	b.WriteString(input[contentStart:escapeAt])
 
 	for j := escapeAt; j < n; {
@@ -937,14 +966,8 @@ func readStringSlow(input string, contentStart, escapeAt int) (string, int, erro
 			}
 			esc := input[j+1]
 			switch esc {
-			case '"':
-				b.WriteByte('"')
-				j += 2
-			case '\\':
-				b.WriteByte('\\')
-				j += 2
-			case '/':
-				b.WriteByte('/')
+			case '"', '\\', '/':
+				b.WriteByte(esc)
 				j += 2
 			case 'b':
 				b.WriteByte('\b')
@@ -986,17 +1009,26 @@ func readStringSlow(input string, contentStart, escapeAt int) (string, int, erro
 				return "", 0, fmt.Errorf("invalid string escape %q", input[j:j+2])
 			}
 		default:
-			if c >= utf8.RuneSelf {
-				_, size := utf8.DecodeRuneInString(input[j:])
-				if size == 1 {
-					return "", 0, fmt.Errorf("invalid UTF-8 source character")
+			start := j
+			for {
+				if c >= utf8.RuneSelf {
+					_, size := utf8.DecodeRuneInString(input[j:])
+					if size == 1 {
+						return "", 0, fmt.Errorf("invalid UTF-8 source character")
+					}
+					j += size
+				} else {
+					j++
 				}
-				b.WriteString(input[j : j+size])
-				j += size
-				continue
+				if j == n {
+					return "", 0, fmt.Errorf("unterminated string literal")
+				}
+				c = input[j]
+				if c == '\\' || c == '"' || c == '\n' || c == '\r' {
+					break
+				}
 			}
-			b.WriteByte(c)
-			j++
+			b.WriteString(input[start:j])
 		}
 	}
 	return "", 0, fmt.Errorf("unterminated string literal")
