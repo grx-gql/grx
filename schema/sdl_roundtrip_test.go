@@ -76,4 +76,12 @@ func TestPrintSDLRegisteredEnumDefault(t *testing.T) {
 	if printed := schema.PrintSDL(s); !strings.Contains(printed, "color: Color = RED") {
 		t.Fatalf("expected registered enum name in SDL:\n%s", printed)
 	}
+	color := s.Types["Color"]
+	input := &schema.InputObject{TypeName: "Swatches", Fields: map[string]*schema.Field{
+		"colors": {Name: "colors", Type: &schema.List{OfType: color}, DefaultValue: []shade{1, 1}},
+	}}
+	s.Types[input.Name()] = input
+	if printed := schema.PrintSDL(s); !strings.Contains(printed, "colors: [Color] = [RED, RED]") {
+		t.Fatalf("expected typed enum list in SDL:\n%s", printed)
+	}
 }
