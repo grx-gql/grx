@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"runtime/debug"
 	"strconv"
@@ -802,8 +803,20 @@ func (e *Executor) notifyExecution(ctx context.Context, req core.Request) error 
 
 func (e *Executor) notifyError(ctx context.Context, err error) {
 	for _, hook := range e.Plugins {
-		hook.Error(ctx, err)
+		callErrorHook(ctx, hook, err)
 	}
+}
+
+func callErrorHook(ctx context.Context, hook plugins.Plugin, err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			// Calling notifyError here would invoke the failing observer again.
+			slog.LogAttrs(ctx, slog.LevelError, "GraphQL error observer panicked",
+				slog.String("plugin", fmt.Sprintf("%T", hook)),
+				slog.String("panic_type", fmt.Sprintf("%T", rec)))
+		}
+	}()
+	hook.Error(ctx, err)
 }
 
 func (e *Executor) validateDocumentSecurity(ctx context.Context, req core.Request, doc document) error {
