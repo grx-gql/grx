@@ -70,9 +70,6 @@ type Config struct {
 	// GraphQL request handled by the built-in transports.
 	RequestTimeout time.Duration
 
-	// ExperimentalFragmentArguments enables scoped fragment parameters and spread arguments.
-	ExperimentalFragmentArguments bool
-
 	// DisableIntrospection rejects __schema / __type introspection documents.
 	DisableIntrospection bool
 
@@ -130,6 +127,9 @@ type Config struct {
 	// RejectUnknownVariables rejects variables not declared by the selected
 	// operation.
 	RejectUnknownVariables bool
+
+	// ExperimentalFragmentArguments enables scoped fragment parameters and spread arguments.
+	ExperimentalFragmentArguments bool
 
 	// MaxSelectionDepth limits nested selection depth during parsing. Zero
 	// disables the limit.
@@ -213,9 +213,6 @@ func New(config Config) (*Server, error) {
 	}
 
 	var execOpts []exec.ExecutorOption
-	if config.ExperimentalFragmentArguments {
-		execOpts = append(execOpts, exec.WithExperimentalFragmentArguments())
-	}
 	if config.DisableIntrospection {
 		execOpts = append(execOpts, exec.WithDisableIntrospection())
 	}
@@ -236,6 +233,9 @@ func New(config Config) (*Server, error) {
 	}
 	if config.RejectUnknownVariables {
 		execOpts = append(execOpts, exec.WithRejectUnknownVariables())
+	}
+	if config.ExperimentalFragmentArguments {
+		execOpts = append(execOpts, exec.WithExperimentalFragmentArguments())
 	}
 	if config.MaxSelectionDepth > 0 {
 		execOpts = append(execOpts, exec.WithMaxSelectionDepth(config.MaxSelectionDepth))

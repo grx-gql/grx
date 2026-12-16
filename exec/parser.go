@@ -87,13 +87,14 @@ type token struct {
 }
 
 type parser struct {
+	tokens       []token
+	index        int
+	source       string
+	maxDepth     int // 0 = unlimited
+	variableUses []variableUse
+
 	fragmentArguments bool
 	parameterized     bool
-	tokens            []token
-	index             int
-	source            string
-	maxDepth          int // 0 = unlimited
-	variableUses      []variableUse
 }
 
 // parseDocument parses a GraphQL source containing one or more operations and

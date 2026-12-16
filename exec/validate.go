@@ -104,11 +104,11 @@ func validateLoneAnonymousOperation(bundle documentBundle) []validationError {
 func validateFragmentDefinitions(s *schema.Schema, fragments map[string]*fragmentDef) []validationError {
 	var errs []validationError
 	for _, fd := range fragments {
+		loc := core.Location{Line: 1, Column: 1}
+		typeValue, ok := s.Types[fd.TypeCondition]
 		if fd.Parameters != nil {
 			errs = append(errs, validateFragmentParameters(s, fd)...)
 		}
-		loc := core.Location{Line: 1, Column: 1}
-		typeValue, ok := s.Types[fd.TypeCondition]
 		if !ok {
 			errs = append(errs, newValidationError(loc,
 				`Unknown type "%s".`, fd.TypeCondition))

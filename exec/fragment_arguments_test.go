@@ -4,12 +4,33 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/grx-gql/grx/schema"
 	"strings"
 	"testing"
 
 	"github.com/grx-gql/grx/core"
+	"github.com/grx-gql/grx/schema"
 )
+
+func TestMultilineFragmentSpreadLocation(t *testing.T) {
+	e := scopedVariableExecutor(t, WithExperimentalFragmentArguments())
+	req := core.Request{Query: `query A($x:String) {
+  ...F(
+    unknown:$x
+  )
+}
+fragment F($v:String) on Query { echo(value:$v) }`}
+	res := e.Execute(t.Context(), req)
+	for _, err := range res.Errors {
+		if strings.Contains(err.Message, "Unknown argument") {
+			want := core.Location{Line: 2, Column: 6}
+			if len(err.Locations) != 1 || err.Locations[0] != want {
+				t.Fatalf("spread locations %v, want %v", err.Locations, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing spread argument error: %v", res.Errors)
+}
 
 func TestFragmentArgumentScopes(t *testing.T) {
 	e := scopedVariableExecutor(t, WithExperimentalFragmentArguments(), WithDocumentCache(4))
