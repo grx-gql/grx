@@ -26,11 +26,8 @@ func (e *Executor) resolveSubscriptionSource(ctx context.Context, root *schema.O
 			ParentType: root.Name(), FieldName: selected.Name,
 			Path: path, ReturnType: field.Type.Name(),
 		}
-	}
-	for _, hook := range e.Plugins {
-		if err := hook.FieldResolveStart(ctx, fieldCtx); err != nil {
-			e.notifyError(ctx, err)
-			return nil, e.maskError(err, true)
+		if err := e.notifyFieldStart(ctx, fieldCtx); err != nil {
+			return nil, err
 		}
 	}
 	args, err := coerceArguments(field.Args, selected.Arguments)
