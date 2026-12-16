@@ -91,6 +91,58 @@ func TestClientSkipsCanceledRequests(t *testing.T) {
 	}
 }
 
+type optionBody struct {
+	io.Reader
+	closes   int
+	closeErr error
+}
+
+func (b *optionBody) Close() error {
+	b.closes++
+	return b.closeErr
+}
+
+func TestClientStopsAfterCancelingOption(t *testing.T) {
+	transport := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("sent request canceled by an option")
+		return nil, errors.New("unexpected request")
+	})
+	c := client.New("http://example.com/graphql", client.WithHTTPClient(&http.Client{Transport: transport}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	body := &optionBody{Reader: strings.NewReader("{}")}
+	_, err := c.Exec(ctx, &client.Request{Query: "{ ok }"}, func(r *http.Request) {
+		r.Body = body
+		cancel()
+	}, func(*http.Request) { t.Error("ran option after cancellation") })
+	if !errors.Is(err, context.Canceled) || body.closes != 1 {
+		t.Fatalf("Exec error %v, body closed %d times", err, body.closes)
+	}
+
+	expired, stop := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer stop()
+	closeErr := errors.New("close failed")
+	replacement := &optionBody{Reader: strings.NewReader("{}"), closeErr: closeErr}
+	_, err = c.PostGraphQL(t.Context(), nil, func(r *http.Request) {
+		*r = *r.WithContext(expired)
+		r.Body = replacement
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, closeErr) || replacement.closes != 1 {
+		t.Fatalf("PostGraphQL error %v, body closed %d times", err, replacement.closes)
+	}
+
+	caller, abort := context.WithCancel(t.Context())
+	defer abort()
+	_, err = c.PostGraphQL(caller, nil, func(r *http.Request) {
+		*r = *r.WithContext(t.Context())
+		r.Body = nil
+		abort()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost caller cancellation: %v", err)
+	}
+}
+
 func TestClientRequestHeaderOption(t *testing.T) {
 	var saw string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

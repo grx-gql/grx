@@ -136,6 +136,20 @@ func (c *Client) PostGraphQL(ctx context.Context, body []byte, opts ...RequestOp
 	req.Header.Set("Accept", accept)
 	for _, opt := range opts {
 		opt(req)
+		// An option can cancel the caller or attach a different request context.
+		err := ctx.Err()
+		if err == nil {
+			err = req.Context().Err()
+		}
+		if err == nil {
+			continue
+		}
+		if req.Body != nil {
+			if closeErr := req.Body.Close(); closeErr != nil {
+				return nil, fmt.Errorf("%w: close unsent request body: %w", err, closeErr)
+			}
+		}
+		return nil, err
 	}
 	return c.httpClient.Do(req)
 }
