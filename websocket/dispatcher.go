@@ -327,16 +327,16 @@ func (d *dispatcher) cancelSubscription(id string) {
 	}
 }
 
+// The read loop has ended. Detach its registry so late workers see no
+// active operations and cancellation runs outside the lock.
 func (d *dispatcher) cancelAll() {
 	d.mu.Lock()
-	cancels := make([]context.CancelFunc, 0, len(d.subscriptions))
-	for _, active := range d.subscriptions {
-		cancels = append(cancels, active.cancel)
-	}
-	d.subscriptions = map[string]*activeSubscription{}
+	pending := d.subscriptions
+	d.subscriptions = nil
 	d.mu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
+
+	for _, active := range pending {
+		active.cancel()
 	}
 }
 
