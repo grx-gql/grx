@@ -42,6 +42,7 @@ func TestAllForwardingOptionsSmoke(t *testing.T) {
 		WithTransports(websocket.New()),
 		WithRequestTimeout(5*time.Minute),
 		WithDisableIntrospection(),
+		WithExperimentalDisableErrorPropagation(),
 		WithMaxHTTPRequestBytes(96<<10),
 		WithMaxSelectionDepth(8),
 		WithResponseGzip(),

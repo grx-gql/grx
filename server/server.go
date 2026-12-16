@@ -70,6 +70,9 @@ type Config struct {
 	// GraphQL request handled by the built-in transports.
 	RequestTimeout time.Duration
 
+	// ExperimentalDisableErrorPropagation allows clients to request partial data across non-null boundaries.
+	ExperimentalDisableErrorPropagation bool
+
 	// DisableIntrospection rejects __schema / __type introspection documents.
 	DisableIntrospection bool
 
@@ -210,6 +213,9 @@ func New(config Config) (*Server, error) {
 	}
 
 	var execOpts []exec.ExecutorOption
+	if config.ExperimentalDisableErrorPropagation {
+		execOpts = append(execOpts, exec.WithExperimentalDisableErrorPropagation())
+	}
 	if config.DisableIntrospection {
 		execOpts = append(execOpts, exec.WithDisableIntrospection())
 	}
