@@ -54,6 +54,7 @@ type nextMessage struct {
 }
 
 type activeSubscription struct {
+	id     string
 	cancel context.CancelFunc
 }
 
@@ -227,8 +228,8 @@ func (d *dispatcher) startSubscription(msg message) {
 		d.conn.SendClose(wsCloseInvalidMessage, "subscribe payload must be an object containing a query string")
 		return
 	}
-	body := core.GraphQLBody{Query: *payload.Query, OperationName: payload.OperationName, Variables: payload.Variables, Extensions: payload.Extensions}
-	if strings.TrimSpace(body.Query) == "" {
+	req := core.Request{Query: *payload.Query, OperationName: payload.OperationName, Variables: payload.Variables}
+	if strings.TrimSpace(req.Query) == "" {
 		_ = d.sendError(msg.ID, errors.New("subscribe payload must include a query"))
 		return
 	}
@@ -245,31 +246,25 @@ func (d *dispatcher) startSubscription(msg message) {
 		return
 	}
 	subCtx, cancel := context.WithCancel(d.currentConnCtx())
-	active := &activeSubscription{cancel: cancel}
+	active := &activeSubscription{id: msg.ID, cancel: cancel}
 	d.subscriptions[msg.ID] = active
 	d.mu.Unlock()
 
 	go func() {
-		defer d.removeSubscription(msg.ID, active)
+		defer d.removeSubscription(active)
 		defer cancel()
-
-		req := core.Request{
-			Query:         body.Query,
-			OperationName: body.OperationName,
-			Variables:     body.Variables,
-		}
 
 		kind, err := d.executor.OperationKind(req)
 		if subCtx.Err() != nil {
 			return
 		}
 		if err != nil {
-			_ = d.sendError(msg.ID, err)
+			_ = d.finish(subCtx, active, err)
 			return
 		}
 
 		if kind == core.OperationSubscription {
-			d.runStream(subCtx, msg.ID, body)
+			d.runStream(subCtx, active, req)
 			return
 		}
 
@@ -277,22 +272,20 @@ func (d *dispatcher) startSubscription(msg message) {
 		if subCtx.Err() != nil {
 			return
 		}
-		_ = d.sendNext(msg.ID, response)
-		_ = d.send(message{ID: msg.ID, Type: "complete"})
+		if err := d.sendNext(subCtx, active, response); err != nil || subCtx.Err() != nil {
+			return
+		}
+		_ = d.finish(subCtx, active, nil)
 	}()
 }
 
-func (d *dispatcher) runStream(ctx context.Context, id string, body core.GraphQLBody) {
-	stream, err := d.executor.Subscribe(ctx, core.Request{
-		Query:         body.Query,
-		OperationName: body.OperationName,
-		Variables:     body.Variables,
-	})
+func (d *dispatcher) runStream(ctx context.Context, active *activeSubscription, req core.Request) {
+	stream, err := d.executor.Subscribe(ctx, req)
 	if ctx.Err() != nil {
 		return
 	}
 	if err != nil {
-		_ = d.sendError(id, err)
+		_ = d.finish(ctx, active, err)
 		return
 	}
 
@@ -305,10 +298,10 @@ func (d *dispatcher) runStream(ctx context.Context, id string, body core.GraphQL
 				return
 			}
 			if !open {
-				_ = d.send(message{ID: id, Type: "complete"})
+				_ = d.finish(ctx, active, nil)
 				return
 			}
-			if err := d.sendNext(id, res); err != nil {
+			if err := d.sendNext(ctx, active, res); err != nil {
 				return
 			}
 		}
@@ -340,12 +333,14 @@ func (d *dispatcher) cancelAll() {
 	}
 }
 
-func (d *dispatcher) removeSubscription(id string, active *activeSubscription) {
+func (d *dispatcher) removeSubscription(active *activeSubscription) bool {
 	d.mu.Lock()
-	if d.subscriptions[id] == active {
-		delete(d.subscriptions, id)
+	defer d.mu.Unlock()
+	if d.subscriptions[active.id] != active {
+		return false
 	}
-	d.mu.Unlock()
+	delete(d.subscriptions, active.id)
+	return true
 }
 
 func (d *dispatcher) markInited() bool {
@@ -383,16 +378,52 @@ func (d *dispatcher) send(msg message) error {
 	return d.conn.WriteText(encoded)
 }
 
-func (d *dispatcher) sendNext(id string, res core.Response) error {
-	encoded, err := json.Marshal(nextMessage{ID: id, Type: "next", Payload: res})
+func (d *dispatcher) sendNext(ctx context.Context, active *activeSubscription, res core.Response) error {
+	encoded, err := json.Marshal(nextMessage{ID: active.id, Type: "next", Payload: res})
+	if canceled := ctx.Err(); canceled != nil {
+		return canceled
+	}
+	if err != nil {
+		// Only encoding failures leave the socket ready for a terminal error.
+		if writeErr := d.finish(ctx, active, errors.New("failed to encode payload")); writeErr != nil {
+			return errors.Join(err, writeErr)
+		}
+		return err
+	}
+	return d.conn.writeText(encoded, ctx.Err)
+}
+
+// Retire the ID before the peer can read the terminal frame. Holding writeMu
+// keeps the replacement's first frame behind it without locking the registry
+// during network I/O.
+func (d *dispatcher) finish(ctx context.Context, active *activeSubscription, failure error) error {
+	var encoded []byte
+	var err error
+	if failure != nil {
+		encoded, err = encodeError(active.id, failure)
+	} else {
+		encoded, err = json.Marshal(message{ID: active.id, Type: "complete"})
+	}
 	if err != nil {
 		return err
 	}
-	return d.conn.WriteText(encoded)
+	return d.conn.writeText(encoded, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !d.removeSubscription(active) {
+			return context.Canceled
+		}
+		return nil
+	})
+}
+
+func encodeError(id string, err error) ([]byte, error) {
+	return json.Marshal(errorMessage{ID: id, Type: "error", Payload: []core.Error{{Message: err.Error()}}})
 }
 
 func (d *dispatcher) sendError(id string, err error) error {
-	encoded, encodeErr := json.Marshal(errorMessage{ID: id, Type: "error", Payload: []core.Error{{Message: err.Error()}}})
+	encoded, encodeErr := encodeError(id, err)
 	if encodeErr != nil {
 		return encodeErr
 	}
