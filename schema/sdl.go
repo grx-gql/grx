@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -235,13 +236,27 @@ func formatSDLDefault(v any) (string, bool) {
 		return "false", true
 	case float64:
 		return strconv.FormatFloat(x, 'f', -1, 64), true
+	case float32:
+		return strconv.FormatFloat(float64(x), 'f', -1, 32), true
 	case int:
 		return strconv.Itoa(x), true
+	case int8:
+		return strconv.Itoa(int(x)), true
+	case int16:
+		return strconv.Itoa(int(x)), true
 	case int32:
 		return strconv.FormatInt(int64(x), 10), true
 	case int64:
 		return strconv.FormatInt(x, 10), true
 	default:
+		// Numeric tag defaults retain the resolver's named Go type.
+		raw := reflect.ValueOf(v)
+		if isSignedIntegerKind(raw.Kind()) {
+			return strconv.FormatInt(raw.Int(), 10), true
+		}
+		if raw.Kind() == reflect.Float32 || raw.Kind() == reflect.Float64 {
+			return strconv.FormatFloat(raw.Float(), 'f', -1, raw.Type().Bits()), true
+		}
 		return "", false
 	}
 }
