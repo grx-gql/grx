@@ -204,3 +204,47 @@ func TestObservabilityErrorAndDefaultLoggerBranches(t *testing.T) {
 		t.Fatalf("access response: %v", err)
 	}
 }
+
+func TestTracingPluginInstances(t *testing.T) {
+	first, second := &recordingTracer{}, &recordingTracer{}
+	e := obsExecutor(t, []plugins.Plugin{observability.NewTracingPlugin(first), observability.NewTracingPlugin(second)})
+	res := e.Execute(t.Context(), core.Request{OperationName: "Q", Query: `query Q { user(id: "1") { id name } }`})
+	if len(res.Errors) != 0 {
+		t.Fatal(res.Errors)
+	}
+	for i, tr := range []*recordingTracer{first, second} {
+		if len(tr.operations) != 1 || tr.operations[0] != "Q" || len(tr.fields) != 3 || tr.ended != 4 {
+			t.Errorf("tracer %d: operations %v fields %v ended %d", i, tr.operations, tr.fields, tr.ended)
+		}
+	}
+}
+
+func TestNestedObserverContexts(t *testing.T) {
+	var buf bytes.Buffer
+	var got string
+	recorder := observability.MetricsRecorderFunc(func(_ context.Context, m observability.OperationMetrics) { got = m.OperationName })
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	outer := []plugins.Plugin{observability.NewMetricsPlugin(recorder), observability.NewAccessLogPlugin(logger)}
+	inner := []plugins.Plugin{observability.NewMetricsPlugin(recorder), observability.NewAccessLogPlugin(logger)}
+	ctx := t.Context()
+	for _, op := range []struct {
+		name  string
+		hooks []plugins.Plugin
+	}{{"outer", outer}, {"inner", inner}} {
+		for _, hook := range op.hooks {
+			next, err := hook.RequestStart(ctx, core.Request{OperationName: op.name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx = next
+		}
+	}
+	for _, hook := range outer {
+		if err := hook.ResponseSend(ctx, core.Response{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got != "outer" || !strings.Contains(buf.String(), `"operation":"outer"`) {
+		t.Fatalf("metric %q, log %s", got, buf.String())
+	}
+}
