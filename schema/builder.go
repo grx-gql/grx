@@ -241,6 +241,19 @@ func (b *Builder) registerEnums(configs []EnumConfig) error {
 			enumType.Values = append(enumType.Values, EnumValue{Name: value.Name})
 			enumType.valueByName[value.Name] = value.Value
 			enumType.nameByValue[enumValueKey(value.Value)] = value.Name
+			// Plain strings are already mapped when they reach reflected resolvers.
+			// Keep Parse's configured value and index its Go representation too.
+			if text, ok := value.Value.(string); ok && goType.Kind() == reflect.String {
+				if enumType.bindings == nil {
+					enumType.bindings = make(map[string]reflect.Value)
+				}
+				bound := reflect.ValueOf(text).Convert(goType)
+				enumType.bindings[text] = bound
+				key := enumValueKey(bound.Interface())
+				if _, exists := enumType.nameByValue[key]; !exists {
+					enumType.nameByValue[key] = value.Name
+				}
+			}
 		}
 
 		b.types[config.Name] = enumType
@@ -502,11 +515,22 @@ func (b *Builder) setValue(target reflect.Value, raw any) error {
 	}
 
 	if enumType, ok := b.enums[target.Type()]; ok {
+		if text, ok := raw.(string); ok {
+			if bound, exists := enumType.bindings[text]; exists {
+				target.Set(bound)
+				return nil
+			}
+		}
 		value, err := enumType.Parse(raw)
 		if err != nil {
 			return err
 		}
-		target.Set(reflect.ValueOf(value).Convert(target.Type()))
+		parsed := reflect.ValueOf(value)
+		if parsed.Type() == target.Type() {
+			target.Set(parsed)
+		} else {
+			target.Set(parsed.Convert(target.Type()))
+		}
 		return nil
 	}
 	if scalar, ok := b.scalars[target.Type()]; ok {

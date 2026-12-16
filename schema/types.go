@@ -152,6 +152,7 @@ type Enum struct {
 	valueByName map[string]any
 	nameByValue map[string]string
 	Directives  []AppliedDirective
+	bindings    map[string]reflect.Value
 }
 
 // Name returns the enum type name.
