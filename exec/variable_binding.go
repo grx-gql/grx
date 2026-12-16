@@ -124,9 +124,8 @@ func cloneTypedVariableContainer(value reflect.Value) reflect.Value {
 		if value.IsNil() {
 			return value
 		}
-		out := reflect.New(value.Type()).Elem()
-		out.Set(cloneTypedVariableContainer(value.Elem()))
-		return out
+		// Set and SetMapIndex assign the concrete value to its interface slot.
+		return cloneTypedVariableContainer(value.Elem())
 	case reflect.Map:
 		if value.IsNil() {
 			return value
@@ -142,8 +141,13 @@ func cloneTypedVariableContainer(value reflect.Value) reflect.Value {
 			return value
 		}
 		out := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
-		for index := 0; index < value.Len(); index++ {
-			out.Index(index).Set(cloneTypedVariableContainer(value.Index(index)))
+		switch value.Type().Elem().Kind() {
+		case reflect.Map, reflect.Slice, reflect.Interface:
+			for index := 0; index < value.Len(); index++ {
+				out.Index(index).Set(cloneTypedVariableContainer(value.Index(index)))
+			}
+		default:
+			reflect.Copy(out, value)
 		}
 		return out
 	default:

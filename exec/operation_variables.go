@@ -48,5 +48,5 @@ func coerceVariableScalarInput(scalar *schema.Scalar, raw any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scalar.Parse(cloneVariableInput(value))
+	return scalar.Parse(value)
 }
