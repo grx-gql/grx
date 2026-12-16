@@ -128,7 +128,7 @@ func introspectionRuntimeValue(source any, name string, args map[string]any) (an
 		case "isDeprecated":
 			return typed.IsDeprecated, nil
 		case "deprecationReason":
-			return typed.DeprecationReason, nil
+			return introspectionDeprecationReason(typed.IsDeprecated, typed.DeprecationReason), nil
 		}
 	case schema.InputValue:
 		switch name {
@@ -143,7 +143,7 @@ func introspectionRuntimeValue(source any, name string, args map[string]any) (an
 		case "isDeprecated":
 			return typed.IsDeprecated, nil
 		case "deprecationReason":
-			return typed.DeprecationReason, nil
+			return introspectionDeprecationReason(typed.IsDeprecated, typed.DeprecationReason), nil
 		}
 	case schema.EnumValue:
 		switch name {
@@ -154,7 +154,7 @@ func introspectionRuntimeValue(source any, name string, args map[string]any) (an
 		case "isDeprecated":
 			return typed.IsDeprecated, nil
 		case "deprecationReason":
-			return typed.DeprecationReason, nil
+			return introspectionDeprecationReason(typed.IsDeprecated, typed.DeprecationReason), nil
 		}
 	case *schema.DirectiveDefinition:
 		switch name {
@@ -321,6 +321,16 @@ func introspectionDirectiveDefinitions(s *schema.Schema) []*schema.DirectiveDefi
 }
 
 const defaultDeprecationReason = "No longer supported"
+
+func introspectionDeprecationReason(deprecated bool, reason *string) any {
+	if !deprecated {
+		return nil
+	}
+	if reason == nil {
+		return defaultDeprecationReason
+	}
+	return reason
+}
 
 func directiveDeprecationReason(definition *schema.DirectiveDefinition) *string {
 	for _, d := range definition.Directives {
