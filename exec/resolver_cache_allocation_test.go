@@ -9,14 +9,17 @@ import (
 
 func TestResolverCacheNoArgumentKeyAllocations(t *testing.T) {
 	field := &schema.Field{Name: "value"}
+	empty := map[string]any{}
+	source := &struct{ ID int }{1}
 	allocations := testing.AllocsPerRun(100, func() {
 		key, ok := resolverCacheKey(field, nil, nil)
-		if !ok || key == "" {
+		pointerKey, pointerOK := resolverCacheKey(field, source, empty)
+		if !ok || key.field != field || !pointerOK || pointerKey.source != source {
 			t.Fatal("cache key unavailable")
 		}
 	})
-	if allocations > 1 {
-		t.Fatalf("nil-argument root key allocated %.0f times; want at most 1 final key allocation", allocations)
+	if allocations != 0 {
+		t.Fatalf("argument-free cache keys allocated %.0f times; want 0", allocations)
 	}
 }
 
@@ -42,7 +45,7 @@ func TestResolverCacheKeyKeepsContainerAndIdentityDistinctions(t *testing.T) {
 		{field, nil, map[string]any{"v": nilList}},
 		{field, nil, map[string]any{"v": []any{}}},
 	}
-	seen := make(map[string]bool, len(cases))
+	seen := make(map[resolverKey]bool, len(cases))
 	for index, tc := range cases {
 		key, ok := resolverCacheKey(tc.field, tc.source, tc.args)
 		if !ok || seen[key] {
@@ -68,5 +71,23 @@ func TestResolverCacheKeyRetainsLargeArgumentSuffixAndMapOrder(t *testing.T) {
 	different, ok := resolverCacheKey(field, nil, map[string]any{"a": prefix + "second", "b": 2})
 	if !ok || first == different {
 		t.Fatal("large argument suffix was lost")
+	}
+}
+
+func TestResolverCacheWideArguments(t *testing.T) {
+	field := &schema.Field{Name: "value"}
+	args := map[string]any{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7, "h": 8, "i": 9}
+	key, ok := resolverCacheKey(field, nil, args)
+	if !ok {
+		t.Fatal("wide key unavailable")
+	}
+	for range 10 {
+		if next, ok := resolverCacheKey(field, nil, args); !ok || next != key {
+			t.Fatal("unstable argument order")
+		}
+	}
+	args["i"] = 10
+	if next, ok := resolverCacheKey(field, nil, args); !ok || next == key {
+		t.Fatal("lost last argument")
 	}
 }

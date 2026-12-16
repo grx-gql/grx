@@ -20,7 +20,7 @@ type pathArena struct {
 	collector *incrementalCollector
 	// resolverCache memoizes raw resolver outputs within a single query
 	// request when WithResolverCache is enabled; nil disables memoization.
-	resolverCache map[string]resolverCacheEntry
+	resolverCache map[resolverKey]resolverCacheEntry
 	parallelCache *parallelResolverCache
 	// apollo accumulates per-field timings for the Apollo tracing extension
 	// when WithApolloTracing is enabled; nil disables tracing.

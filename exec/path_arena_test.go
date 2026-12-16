@@ -9,7 +9,7 @@ func TestPathArenaReleasesRequestState(t *testing.T) {
 	a := &pathArena{
 		batch:          newBatchExecution(),
 		collector:      &incrementalCollector{work: []incrementalWork{{source: "pending"}}},
-		resolverCache:  map[string]resolverCacheEntry{"user": {value: "cached"}},
+		resolverCache:  map[resolverKey]resolverCacheEntry{{source: "user"}: {value: "cached"}},
 		parallelCache:  &parallelResolverCache{},
 		apollo:         newApolloTrace(),
 		selectionPlans: selectionPlanCache{key: selectionPlanKey{first: &selection{Name: "user"}}},

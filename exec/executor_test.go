@@ -989,8 +989,8 @@ func TestExecutorInternalHelpers(t *testing.T) {
 		t.Fatal("struct value should not have stable identity")
 	}
 	field := &schema.Field{Name: "field"}
-	if key, ok := resolverCacheKey(field, "src", map[string]any{"a": 1}); !ok || key == "" {
-		t.Fatalf("cache key = %q %v", key, ok)
+	if key, ok := resolverCacheKey(field, "src", map[string]any{"a": 1}); !ok || key.field != field {
+		t.Fatalf("cache key = %v %v", key, ok)
 	}
 
 	if got := pathSegmentString(2); got != "2" {

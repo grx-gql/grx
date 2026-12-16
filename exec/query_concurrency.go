@@ -31,7 +31,7 @@ func (e *Executor) executeParallelQuery(ctx context.Context, root *schema.Object
 	var workers sync.WaitGroup
 	var cache *parallelResolverCache
 	if e.resolverCacheEnabled {
-		cache = &parallelResolverCache{entries: make(map[string]*parallelResolverEntry)}
+		cache = &parallelResolverCache{entries: make(map[resolverKey]*parallelResolverEntry)}
 	}
 	run := func() {
 		workerCtx := withPathArena(ctx)
@@ -91,12 +91,12 @@ type parallelResolverEntry struct {
 
 type parallelResolverCache struct {
 	mu      sync.Mutex
-	entries map[string]*parallelResolverEntry
+	entries map[resolverKey]*parallelResolverEntry
 }
 
 // resolve publishes one raw resolver result before child completion begins.
 // Waiting never holds the mutex, so nested field completion cannot deadlock.
-func (cache *parallelResolverCache) resolve(ctx context.Context, key string, resolve func() (any, error)) (any, error) {
+func (cache *parallelResolverCache) resolve(ctx context.Context, key resolverKey, resolve func() (any, error)) (any, error) {
 	cache.mu.Lock()
 	if entry, ok := cache.entries[key]; ok {
 		cache.mu.Unlock()
