@@ -271,24 +271,15 @@ func validateField(
 
 func validateArguments(sel selection, field *schema.Field, parentType string, variables variableScope) []validationError {
 	var errs []validationError
-	seenArgs := make(map[string]bool)
-
-	for argName := range sel.Arguments {
-		if seenArgs[argName] {
-			errs = append(errs, newValidationError(sel.Location,
-				`There can be only one argument named "%s".`, argName))
-			continue
-		}
-		seenArgs[argName] = true
-
+	for argName, value := range sel.Arguments {
 		arg, found := fieldArg(field, argName)
 		if !found {
 			errs = append(errs, newValidationError(sel.Location,
 				`Unknown argument "%s" on field "%s" of type "%s".`, argName, sel.Name, parentType))
 			continue
 		}
-		errs = append(errs, validateVariablePositions(arg.Type, sel.Arguments[argName], arg.DefaultValue, sel.Location, variables)...)
-		errs = append(errs, validateInputValue(arg.Type, sel.Arguments[argName], sel.Location, argName)...)
+		errs = append(errs, validateVariablePositions(arg.Type, value, arg.DefaultValue, sel.Location, variables)...)
+		errs = append(errs, validateInputValue(arg.Type, value, sel.Location, argName)...)
 	}
 
 	for _, arg := range field.Args {
@@ -575,8 +566,8 @@ func validateInputValue(t schema.Type, value any, loc core.Location, label strin
 		}
 		if list, ok := value.([]any); ok {
 			var errs []validationError
-			for i, item := range list {
-				errs = append(errs, validateInputValue(typed.OfType, item, loc, fmt.Sprintf("%s[%d]", label, i))...)
+			for _, item := range list {
+				errs = append(errs, validateInputValue(typed.OfType, item, loc, label)...)
 			}
 			return errs
 		}
@@ -774,4 +765,3 @@ func typeString(t schema.Type) string {
 	}
 	return t.Name()
 }
-
