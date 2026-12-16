@@ -178,7 +178,9 @@ func coerceScalarInput(typeName string, raw any) (any, error) {
 	case "ID":
 		return coerceIDInput(raw)
 	default:
-		return raw, nil
+		// Custom scalar parsers and resolvers can mutate containers owned by
+		// the caller, a cached literal, or a schema default.
+		return cloneVariableInput(raw), nil
 	}
 }
 
