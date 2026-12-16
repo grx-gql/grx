@@ -317,6 +317,12 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 		return nil, err
 	}
 
+	if sourceValue.IsNil() {
+		err := fmt.Errorf("subscription resolver %q returned a nil channel", rootField.Name)
+		e.notifyError(ctx, err)
+		return nil, e.maskError(err, true)
+	}
+
 	outKey := rootField.responseKey()
 
 	out := make(chan core.Response)
