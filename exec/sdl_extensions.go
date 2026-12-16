@@ -2,9 +2,50 @@ package exec
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/grx-gql/grx/schema"
 )
+
+func (p *sdlParser) parseDirectiveExtension() (sdlDef, error) {
+	p.next() // directive
+	if _, err := p.expect(tokenAt); err != nil {
+		return sdlDef{}, err
+	}
+	name, err := p.expect(tokenName)
+	if err != nil {
+		return sdlDef{}, err
+	}
+	if p.peek().kind != tokenAt {
+		return sdlDef{}, newParseError(p.source, p.peek().offset, "extension of @%s must add a directive", name.value)
+	}
+	dirs, err := p.parseSDLDirectiveLiterals()
+	if err != nil {
+		return sdlDef{}, err
+	}
+	return sdlDef{kind: "directive", name: name.value, isExtend: true, directives: dirs}, nil
+}
+
+func applyDirectiveAnnotations(definitions map[string]*schema.DirectiveDefinition, annotations map[string][]directive) error {
+	// Validate the definition and all extensions as one location, after resolving
+	// forward references. Keep enum literals distinct from quoted strings.
+	known := maps.Clone(definitions)
+	if known["deprecated"] == nil {
+		known["deprecated"] = deprecatedDirectiveDefinition(&schema.Scalar{TypeName: "String"})
+	}
+	s := &schema.Schema{DirectiveDefinitions: known}
+	for name, dirs := range annotations {
+		if errs := validateDirectives(s, selection{Directives: dirs}, "DIRECTIVE_DEFINITION", variableScope{}); len(errs) > 0 {
+			return fmt.Errorf("directive @%s: %w", name, errs[0])
+		}
+		applied := appliedSDLDirectives(dirs)
+		for i := range applied {
+			applied[i].Args = resolveValueMapVariableRefs(applied[i].Args)
+		}
+		definitions[name].Directives = applied
+	}
+	return nil
+}
 
 func extendSDLType(def sdlDef, types map[string]schema.Type) error {
 	typ, exists := types[def.name]

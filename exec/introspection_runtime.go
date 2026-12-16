@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -104,7 +105,13 @@ func introspectionRuntimeValue(source any, name string, args map[string]any) (an
 			}
 			return values, nil
 		case "directives":
-			return introspectionDirectiveDefinitions(typed), nil
+			directives := introspectionDirectiveDefinitions(typed)
+			if !includeDeprecated {
+				directives = slices.DeleteFunc(directives, func(d *schema.DirectiveDefinition) bool {
+					return directiveDeprecationReason(d) != nil
+				})
+			}
+			return directives, nil
 		}
 	case schema.Type:
 		return introspectionRuntimeTypeValue(typed, name, includeDeprecated)
@@ -157,6 +164,10 @@ func introspectionRuntimeValue(source any, name string, args map[string]any) (an
 			return nullableString(typed.Description), nil
 		case "isRepeatable":
 			return typed.IsRepeatable, nil
+		case "isDeprecated":
+			return directiveDeprecationReason(typed) != nil, nil
+		case "deprecationReason":
+			return directiveDeprecationReason(typed), nil
 		case "locations":
 			return typed.Locations, nil
 		case "args":
@@ -309,6 +320,29 @@ func introspectionDirectiveDefinitions(s *schema.Schema) []*schema.DirectiveDefi
 	return values
 }
 
+const defaultDeprecationReason = "No longer supported"
+
+func directiveDeprecationReason(definition *schema.DirectiveDefinition) *string {
+	for _, d := range definition.Directives {
+		if d.Name == "deprecated" {
+			reason, ok := stringArg(d.Args, "reason")
+			if !ok {
+				reason = defaultDeprecationReason
+			}
+			return &reason
+		}
+	}
+	return nil
+}
+
+func deprecatedDirectiveDefinition(str schema.Type) *schema.DirectiveDefinition {
+	return &schema.DirectiveDefinition{
+		Name:      "deprecated",
+		Locations: []string{"FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INPUT_FIELD_DEFINITION", "ENUM_VALUE", "DIRECTIVE_DEFINITION"},
+		Args:      []schema.InputValue{{Name: "reason", Type: &schema.NonNull{OfType: str}, DefaultValue: defaultDeprecationReason}},
+	}
+}
+
 func introspectionBuiltinDirectiveDefinitions() []*schema.DirectiveDefinition {
 	boolean := &schema.Scalar{TypeName: "Boolean"}
 	str := &schema.Scalar{TypeName: "String"}
@@ -316,7 +350,7 @@ func introspectionBuiltinDirectiveDefinitions() []*schema.DirectiveDefinition {
 	return []*schema.DirectiveDefinition{
 		{Name: "skip", Locations: []string{"FIELD", "FRAGMENT_SPREAD", "INLINE_FRAGMENT"}, Args: []schema.InputValue{{Name: "if", Type: &schema.NonNull{OfType: boolean}}}},
 		{Name: "include", Locations: []string{"FIELD", "FRAGMENT_SPREAD", "INLINE_FRAGMENT"}, Args: []schema.InputValue{{Name: "if", Type: &schema.NonNull{OfType: boolean}}}},
-		{Name: "deprecated", Locations: []string{"FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INPUT_FIELD_DEFINITION", "ENUM_VALUE"}, Args: []schema.InputValue{{Name: "reason", Type: str, DefaultValue: "No longer supported"}}},
+		deprecatedDirectiveDefinition(str),
 		{Name: "specifiedBy", Locations: []string{"SCALAR"}, Args: []schema.InputValue{{Name: "url", Type: &schema.NonNull{OfType: str}}}},
 		{Name: "oneOf", Locations: []string{"INPUT_OBJECT"}},
 		{Name: "defer", Locations: []string{"FRAGMENT_SPREAD", "INLINE_FRAGMENT", "FIELD"}, Args: []schema.InputValue{{Name: "if", Type: boolean, DefaultValue: true}, {Name: "label", Type: str}}},
