@@ -313,6 +313,28 @@ func TestIntrospectionBuiltinDirectives(t *testing.T) {
 	}
 }
 
+func TestStringDefaultEscapesRoundTrip(t *testing.T) {
+	const value = "a\x00\a\v\x1f\x7f\n\"\\雪"
+	s, err := ParseSDL(`type Query { f(s: String = "a\u0000\u0007\u000B\u001F\u007F\n\"\\雪"): String }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed := schema.PrintSDL(s)
+	restored, err := ParseSDL(printed)
+	if err != nil {
+		t.Errorf("cannot parse printed default: %v\n%s", err, printed)
+	} else if got := restored.Query.Fields["f"].Args[0].DefaultValue; got != value {
+		t.Errorf("default = %q, want %q", got, value)
+	}
+	for _, typ := range []string{"String", "ID", "Custom"} {
+		literal, ok := formatGraphQLScalarLiteral(typ, value)
+		got, _, err := readString(literal, 0)
+		if !ok || err != nil || got != value {
+			t.Errorf("%s default %s decoded as %q: %v", typ, literal, got, err)
+		}
+	}
+}
+
 func TestIntrospectionDefaultValuesAreGraphQLLiterals(t *testing.T) {
 	schemaValue, err := schema.Build(schema.Config{Query: introQuery{}})
 	if err != nil {
