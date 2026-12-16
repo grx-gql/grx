@@ -128,8 +128,7 @@ func (e *Executor) Execute(ctx context.Context, req core.Request) (response core
 	if len(fieldErrors) == 0 {
 		res.Errors = nil
 	}
-	res = attachApolloTracing(arena, res)
-	return e.sendResponse(ctx, res)
+	return e.sendResponse(ctx, res, arena)
 }
 
 // enableResolverCache attaches a per-request memoization map to the path arena
@@ -349,7 +348,7 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 			if len(fieldErrors) > 0 {
 				res.Errors = fieldErrors
 			}
-			res = e.sendResponse(ctx, res)
+			res = e.sendResponse(ctx, res, nil)
 
 			select {
 			case <-ctx.Done():
@@ -433,8 +432,9 @@ func (e *Executor) sharedLexNormalized(source string) ([]token, error) {
 	return tokens, nil
 }
 
-func (e *Executor) sendResponse(ctx context.Context, res core.Response) core.Response {
+func (e *Executor) sendResponse(ctx context.Context, res core.Response, arena *pathArena) core.Response {
 	res = core.AttachRequestIDExtension(res, core.RequestIDFromContext(ctx))
+	res = attachApolloTracing(arena, res)
 	for _, hook := range e.Plugins {
 		if err := hook.ResponseSend(ctx, res); err != nil {
 			e.notifyError(ctx, err)
