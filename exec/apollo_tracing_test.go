@@ -62,6 +62,18 @@ func TestApolloTracingExtension(t *testing.T) {
 	}
 }
 
+func TestApolloTracingPreservesRequestID(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: tracingQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := core.WithRequestID(t.Context(), "trace-id")
+	res := New(s, nil, WithApolloTracing()).Execute(ctx, core.Request{Query: "{ __typename }"})
+	if len(res.Errors) != 0 || res.Extensions["requestId"] != "trace-id" || res.Extensions["tracing"] == nil {
+		t.Fatalf("unexpected traced response: %+v", res)
+	}
+}
+
 func TestApolloTracingDisabledByDefault(t *testing.T) {
 	s, err := schema.Build(schema.Config{Query: tracingQuery{}})
 	if err != nil {
