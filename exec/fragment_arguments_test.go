@@ -129,3 +129,97 @@ func TestFragmentStreamAndPrint(t *testing.T) {
 		t.Fatal("accepted disabled spread")
 	}
 }
+
+func TestFragmentInputsAreIsolated(t *testing.T) {
+	parses := 0
+	s, err := schema.Build(schema.Config{Query: operationMutableJSONQuery{}, Scalars: []schema.ScalarConfig{{
+		Name: "JSON", Type: operationJSON{}, Parse: func(raw any) (any, error) {
+			parses++
+			return operationJSON{"child": operationJSON{"values": operationJSONList{raw.(map[string]any)["value"]}}}, nil
+		},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const leaf = `fragment Leaf($v:JSON!) on Query { first:change(value:$v) second:read(value:$v) }`
+	for _, limit := range []int{1, 2} {
+		e := New(s, nil, WithExperimentalFragmentArguments(), WithDocumentCache(3), WithQueryConcurrency(limit))
+		for _, query := range []string{
+			`query Q($input:JSON!){...Leaf(v:$input)} ` + leaf,
+			`query Q($input:JSON!){...Parent(input:$input)} fragment Parent($input:JSON!) on Query {...Leaf(v:$input)} ` + leaf,
+		} {
+			for _, value := range []string{"original", "again"} {
+				before := parses
+				req := core.Request{Query: query, Variables: map[string]any{"input": map[string]any{"value": value}}}
+				assertScopedVariableResponse(t, e, req, `{"data":{"first":"`+value+`","second":"`+value+`"}}`)
+				if parses != before+1 {
+					t.Fatalf("expected one parse per operation, got %d", parses-before)
+				}
+			}
+		}
+	}
+}
+
+func TestFragmentForwardedContainers(t *testing.T) {
+	s, err := ParseSDL("input Box { values:[String] } type Query { touch(box:Box):String }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Query.Fields["touch"].Resolver = func(_ context.Context, p schema.ResolveParams) (any, error) {
+		list := p.Args["box"].(map[string]any)["values"].([]any)
+		before := list[0]
+		list[0] = "changed"
+		return before, nil
+	}
+	e := New(s, nil, WithExperimentalFragmentArguments(), WithDocumentCache(3))
+	const leaf = ` fragment F($box:Box) on Query { a:touch(box:$box) b:touch(box:$box) }`
+	for _, q := range []string{
+		`query($v:[String]){...F(box:{values:$v})}` + leaf,
+		`query($v:[String]){...P(items:$v)} fragment P($items:[String]) on Query {...F(box:{values:$items})}` + leaf,
+	} {
+		input := []any{"initial"}
+		assertScopedVariableResponse(t, e, core.Request{Query: q, Variables: map[string]any{"v": input}}, `{"data":{"a":"initial","b":"initial"}}`)
+		if input[0] != "initial" {
+			t.Fatalf("caller input changed: %v", input)
+		}
+	}
+}
+
+func TestFragmentDirectiveScopes(t *testing.T) {
+	s, err := ParseSDL("directive @audit(flag:Boolean!) on FRAGMENT_DEFINITION type Query { echo(value:String):String }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Query.Fields["echo"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { return "ok", nil }
+	e := New(s, nil, WithExperimentalFragmentArguments(), WithDocumentCache(8))
+	for _, tc := range []struct {
+		q       string
+		invalid bool
+	}{
+		{`query {...F(v:"wrong")} fragment F($v:String!) on Query @audit(flag:$v) {echo}`, true},
+		{`query($v:String!) {global:echo(value:$v) ...F(v:true)} fragment F($v:Boolean!) on Query @audit(flag:$v) {echo}`, false},
+		{`query {...F} fragment F($v:Boolean=true) on Query @audit(flag:$v) {echo}`, false},
+		{`query {...F(v:true)} fragment F($v:Boolean) on Query @audit(flag:$v) {echo}`, true},
+		{`query($flag:String!){...F(v:"x")} fragment F($v:String!) on Query @audit(flag:$flag) {echo(value:$v)}`, true},
+	} {
+		r := e.Execute(t.Context(), core.Request{Query: tc.q, Variables: map[string]any{"v": "ok", "flag": "s"}})
+		if tc.invalid {
+			if r.Data != nil || len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, `expecting type "Boolean!"`) || len(r.Errors[0].Locations) == 0 {
+				t.Errorf("%s: expected located type error, got %+v", tc.q, r)
+			}
+		} else if len(r.Errors) != 0 || r.Data == nil {
+			t.Errorf("%s: unexpected response %+v", tc.q, r)
+		}
+	}
+}
+
+func TestFragmentRequiredDefaultDistinguishesNull(t *testing.T) {
+	e := scopedVariableExecutor(t, WithExperimentalFragmentArguments(), WithDocumentCache(1))
+	const query = `query($v:String){...F(v:$v)} fragment F($v:String!="default") on Query {echo(value:$v)}`
+	assertScopedVariableResponse(t, e, core.Request{Query: query}, `{"data":{"echo":"default"}}`)
+	r := e.Execute(t.Context(), core.Request{Query: query, Variables: map[string]any{"v": nil}})
+	if r.Data != nil || len(r.Errors) != 1 || !strings.Contains(r.Errors[0].Message, "expects non-null argument") {
+		t.Fatal(r)
+	}
+	assertScopedVariableResponse(t, e, core.Request{Query: query, Variables: map[string]any{"v": "supplied"}}, `{"data":{"echo":"supplied"}}`)
+}

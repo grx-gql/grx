@@ -56,10 +56,23 @@ func validateSpreadArguments(s *schema.Schema, sel selection, fd *fragmentDef, s
 	return errs
 }
 
+func usesOnlyParameters(fd *fragmentDef) bool {
+	for _, use := range fd.VariableUses {
+		if fd.Parameters.VariableTypes[use.Name] == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // Each fragment sees only its own parameters and operation variables.
 func fragmentVariables(fd *fragmentDef, globals *variableScope) variableScope {
 	scope := variableScope{globals: globals, Types: globals.Types, Definitions: globals.Definitions}
 	if params := fd.Parameters; params != nil {
+		if len(globals.Types) == 0 || usesOnlyParameters(fd) {
+			scope.Types, scope.Definitions = params.VariableTypes, params.VariableDefinitions
+			return scope
+		}
 		scope.Types = make(map[string]string, len(globals.Types)+len(params.Variables))
 		scope.Definitions = make(map[string]variableDefinition, len(globals.Definitions)+len(params.Variables))
 		maps.Copy(scope.Types, globals.Types)
@@ -70,36 +83,63 @@ func fragmentVariables(fd *fragmentDef, globals *variableScope) variableScope {
 	return scope
 }
 
-// The merge pass keeps operation references symbolic. Execution substitutes
-// their coerced values, preserving omission separately from explicit null.
+// Keep operation references symbolic across spreads. Bind each consuming
+// field independently so mutable values never cross resolver boundaries.
 type fragmentInputs struct {
 	globals map[string]any
 	params  *document
 	values  map[string]any
 }
 
+func (f fragmentInputs) parameter(name string) (any, bool) {
+	if value, present := f.values[name]; present {
+		return value, true
+	}
+	def := f.params.VariableDefinitions[name]
+	return def.DefaultValue, def.HasDefault
+}
+
 func (f fragmentInputs) substitute(input any) (any, bool) {
+	ref, ok := input.(variableRef)
+	if !ok {
+		return transformFragmentContainer(input, f.substitute)
+	}
+	if f.params != nil && f.params.VariableTypes[ref.Name] != "" {
+		return f.parameter(ref.Name)
+	}
+	if f.globals != nil {
+		if value, present := f.globals[ref.Name]; value == nil {
+			return nil, present
+		}
+	}
+	return input, true
+}
+
+func (f fragmentInputs) bind(input any) (any, bool) {
+	ref, ok := input.(variableRef)
+	if !ok {
+		return transformFragmentContainer(input, f.bind)
+	}
+	if f.params != nil && f.params.VariableTypes[ref.Name] != "" {
+		var present bool
+		input, present = f.parameter(ref.Name)
+		if !present {
+			return nil, false
+		}
+	}
+	return bindVariableValue(input, operationVariableValues{provided: f.globals})
+}
+
+func transformFragmentContainer(input any, transform inputValueTransform) (any, bool) {
 	switch v := input.(type) {
-	case variableRef:
-		if f.params != nil && f.params.VariableTypes[v.Name] != "" {
-			value, ok := f.values[v.Name]
-			if !ok {
-				def := f.params.VariableDefinitions[v.Name]
-				return def.DefaultValue, def.HasDefault
-			}
-			return value, true
-		}
-		if f.globals != nil {
-			return bindVariableValue(v, operationVariableValues{provided: f.globals})
-		}
 	case []any:
 		items := make([]any, len(v))
 		for i, item := range v {
-			items[i], _ = f.substitute(item)
+			items[i], _ = transform(item)
 		}
 		return items, true
 	case map[string]any:
-		return transformInputValueMap(v, f.substitute), true
+		return transformInputValueMap(v, transform), true
 	}
 	return input, true
 }
@@ -111,7 +151,9 @@ func expandFragments(op document, globals map[string]any) (document, error) {
 		return document{}, err
 	}
 	op.Selections = selections
-	op.Directives = transformDirectiveValues(op.Directives, scope.substitute)
+	if globals != nil {
+		op.Directives = transformDirectiveValues(op.Directives, scope.bind)
+	}
 	op.Fragments = nil
 	return op, nil
 }
@@ -122,11 +164,17 @@ func (f fragmentInputs) expand(sels []selection, fragments map[string]*fragmentD
 		return nil, nil
 	}
 	out := make([]selection, len(sels))
+	resolve := f.substitute
+	if f.globals != nil {
+		resolve = f.bind
+	}
 	for i, sel := range sels {
-		sel.Arguments = transformInputValueMap(sel.Arguments, f.substitute)
-		sel.Directives = transformDirectiveValues(sel.Directives, f.substitute)
+		if f.globals != nil {
+			sel.Directives = transformDirectiveValues(sel.Directives, resolve)
+		}
 		child := f
 		if sel.isFragmentSpread() {
+			sel.Arguments = transformInputValueMap(sel.Arguments, f.substitute)
 			fd := fragments[sel.FragmentSpread]
 			child = fragmentInputs{globals: f.globals, params: fd.Parameters, values: sel.Arguments}
 			if fd.Parameters != nil {
@@ -138,8 +186,7 @@ func (f fragmentInputs) expand(sels []selection, fragments map[string]*fragmentD
 					if !ok && fd.Parameters.VariableDefinitions[name].HasDefault {
 						continue
 					}
-					ref, isRef := raw.(variableRef)
-					if raw == nil || (isRef && ref.HasValue && ref.Value == nil) {
+					if raw == nil {
 						return nil, newValidationError(sel.Location, "Fragment %s expects non-null argument %s.", fd.Name, name)
 					}
 				}
@@ -148,6 +195,8 @@ func (f fragmentInputs) expand(sels []selection, fragments map[string]*fragmentD
 			sel.FragmentSpread = ""
 			sel.Arguments = nil
 			sel.Selections = fd.Selections
+		} else {
+			sel.Arguments = transformInputValueMap(sel.Arguments, resolve)
 		}
 		var err error
 		sel.Selections, err = child.expand(sel.Selections, fragments)

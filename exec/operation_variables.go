@@ -32,6 +32,11 @@ func coerceOperationVariables(s *schema.Schema, doc document, provided map[strin
 		if err != nil {
 			return document{}, newValidationError(definition.Location, `Variable "$%s" of type "%s": %s`, name, typeReference, err.Error())
 		}
+		// A present nil stays distinct from a missing key during fragment forwarding.
+		if value == nil && !required {
+			values[name] = nil
+			continue
+		}
 		if required && value == nil {
 			return document{}, newValidationError(definition.Location, `Variable "$%s" of type "%s": expected non-null %s`, name, typeReference, typeReference)
 		}
