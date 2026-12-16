@@ -643,6 +643,10 @@ func validateInputObjectValue(io *schema.InputObject, value any, loc core.Locati
 			}
 			continue
 		}
+		if io.IsOneOf && raw == nil && len(obj) == 1 {
+			errs = append(errs, newValidationError(loc, `Field "%s.%s" must be non-null.`, io.Name(), name))
+			continue
+		}
 		errs = append(errs, validateInputValue(field.Type, raw, loc, name)...)
 	}
 
