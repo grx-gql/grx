@@ -35,6 +35,9 @@ func TestIntrospectionLiteralFormattingBranches(t *testing.T) {
 		{idType, "x", `"x"`},
 		{enumType, "RAW", "RAW"},
 		{&schema.List{OfType: intType}, []int{1, 2}, "[1, 2]"},
+		{&schema.List{OfType: intType}, 3, "[3]"},
+		{&schema.List{OfType: &schema.List{OfType: stringType}}, "one", `[["one"]]`},
+		{&schema.List{OfType: inputType}, map[string]any{"name": "Ada"}, `[{name: "Ada"}]`},
 		{inputType, map[string]any{"name": "Ada", "ids": []string{"1", "2"}}, `{ids: ["1", "2"], name: "Ada"}`},
 		{&schema.NonNull{OfType: stringType}, "Ada", `"Ada"`},
 	}
