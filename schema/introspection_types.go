@@ -1,5 +1,14 @@
 package schema
 
+import "slices"
+
+var directiveLocations = []string{"QUERY", "MUTATION", "SUBSCRIPTION", "FIELD", "FRAGMENT_DEFINITION", "FRAGMENT_SPREAD", "INLINE_FRAGMENT", "VARIABLE_DEFINITION", "SCHEMA", "SCALAR", "OBJECT", "FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INTERFACE", "UNION", "ENUM", "ENUM_VALUE", "INPUT_OBJECT", "INPUT_FIELD_DEFINITION", "DIRECTIVE_DEFINITION"}
+
+// IsDirectiveLocation reports whether name is a supported SDL directive location.
+func IsDirectiveLocation(name string) bool {
+	return slices.Contains(directiveLocations, name)
+}
+
 // IntrospectionTypes returns a fresh set of standard meta-types and their
 // built-in scalar dependencies for schemas assembled without Build.
 func IntrospectionTypes() map[string]Type {
@@ -18,7 +27,7 @@ func registerIntrospectionTypes(types map[string]Type) {
 		types[name] = &Object{TypeName: name}
 	}
 	types["__TypeKind"] = introspectionEnum("__TypeKind", []string{"SCALAR", "OBJECT", "INTERFACE", "UNION", "ENUM", "INPUT_OBJECT", "LIST", "NON_NULL"})
-	types["__DirectiveLocation"] = introspectionEnum("__DirectiveLocation", []string{"QUERY", "MUTATION", "SUBSCRIPTION", "FIELD", "FRAGMENT_DEFINITION", "FRAGMENT_SPREAD", "INLINE_FRAGMENT", "VARIABLE_DEFINITION", "SCHEMA", "SCALAR", "OBJECT", "FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INTERFACE", "UNION", "ENUM", "ENUM_VALUE", "INPUT_OBJECT", "INPUT_FIELD_DEFINITION"})
+	types["__DirectiveLocation"] = introspectionEnum("__DirectiveLocation", directiveLocations)
 	str := types["String"]
 	boolean := types["Boolean"]
 	nnString := &NonNull{OfType: str}
@@ -33,7 +42,7 @@ func registerIntrospectionTypes(types map[string]Type) {
 		{Name: "queryType", Type: nnType},
 		{Name: "mutationType", Type: typ},
 		{Name: "subscriptionType", Type: typ},
-		{Name: "directives", Type: &NonNull{OfType: &List{OfType: &NonNull{OfType: types["__Directive"]}}}},
+		introspectionDeprecatedField("directives", &NonNull{OfType: &List{OfType: &NonNull{OfType: types["__Directive"]}}}, boolean),
 	})
 	types["__Type"].(*Object).Fields = introspectionFieldMap([]*Field{
 		{Name: "kind", Type: &NonNull{OfType: types["__TypeKind"]}},
@@ -58,6 +67,7 @@ func registerIntrospectionTypes(types map[string]Type) {
 	})
 	types["__Directive"].(*Object).Fields = introspectionFieldMap([]*Field{
 		{Name: "name", Type: nnString}, {Name: "description", Type: str}, {Name: "isRepeatable", Type: nnBoolean},
+		{Name: "isDeprecated", Type: nnBoolean}, {Name: "deprecationReason", Type: str},
 		{Name: "locations", Type: &NonNull{OfType: &List{OfType: &NonNull{OfType: types["__DirectiveLocation"]}}}},
 		introspectionDeprecatedField("args", inputList, boolean),
 	})

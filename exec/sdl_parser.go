@@ -165,6 +165,12 @@ func (p *sdlParser) parseDefinition() (sdlDef, error) {
 	case "schema":
 		return p.parseSchemaDef(description, isExtend)
 	case "directive":
+		if isExtend {
+			if description != "" {
+				return sdlDef{}, newParseError(p.source, tok.offset, "directive extensions cannot have descriptions")
+			}
+			return p.parseDirectiveExtension()
+		}
 		return p.parseDirectiveDef(description)
 	default:
 		return sdlDef{}, newParseError(p.source, tok.offset, "unexpected keyword %q in SDL", tok.value)
@@ -401,6 +407,10 @@ func (p *sdlParser) parseDirectiveDef(description string) (sdlDef, error) {
 			return sdlDef{}, err
 		}
 	}
+	annotations, err := p.parseSDLDirectiveLiterals()
+	if err != nil {
+		return sdlDef{}, err
+	}
 	isRepeatable := false
 	if p.peek().kind == tokenName && p.peek().value == "repeatable" {
 		p.next()
@@ -415,7 +425,11 @@ func (p *sdlParser) parseDirectiveDef(description string) (sdlDef, error) {
 		p.next()
 	}
 	var locations []string
-	for p.peek().kind == tokenName {
+	for {
+		location := p.peek()
+		if location.kind != tokenName || !schema.IsDirectiveLocation(location.value) {
+			return sdlDef{}, newParseError(p.source, location.offset, "invalid directive location %q", location.value)
+		}
 		locations = append(locations, p.next().value)
 		if p.peek().kind == tokenPipe {
 			p.next()
@@ -429,6 +443,7 @@ func (p *sdlParser) parseDirectiveDef(description string) (sdlDef, error) {
 		description:  description,
 		isRepeatable: isRepeatable,
 		locations:    locations,
+		directives:   annotations,
 		args:         args,
 	}, nil
 }
@@ -620,6 +635,14 @@ func (p *sdlParser) parseSDLTypeRef() (sdlTypeRef, error) {
 
 // parseSDLDirectives parses zero or more @name(args) directive applications.
 func (p *sdlParser) parseSDLDirectives() ([]directive, error) {
+	dirs, err := p.parseSDLDirectiveLiterals()
+	for i := range dirs {
+		dirs[i].Args = resolveValueMapVariableRefs(dirs[i].Args)
+	}
+	return dirs, err
+}
+
+func (p *sdlParser) parseSDLDirectiveLiterals() ([]directive, error) {
 	var out []directive
 	for p.peek().kind == tokenAt {
 		p.next()
@@ -634,8 +657,11 @@ func (p *sdlParser) parseSDLDirectives() ([]directive, error) {
 			if err != nil {
 				return nil, err
 			}
+			if len(ep.variableUses) != 0 {
+				return nil, newParseError(p.source, nameTok.offset, "directive @%s requires constant arguments", nameTok.value)
+			}
 			p.index = ep.index
-			d.Args = resolveValueVariableRef(args).(map[string]any)
+			d.Args = args
 		}
 		out = append(out, d)
 	}
@@ -654,6 +680,7 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 		"ID":      &schema.Scalar{TypeName: "ID"},
 	}
 	dirDefs := map[string]*schema.DirectiveDefinition{}
+	annotations := make(map[string][]directive)
 
 	// Pass 1: register all named types (without resolving references).
 	for _, def := range defs {
@@ -734,6 +761,12 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 				inputObj.Directives = append(inputObj.Directives, schema.AppliedDirective{Name: d.Name, Args: d.Args})
 			}
 		case "directive":
+			if dirDefs[def.name] != nil {
+				return nil, fmt.Errorf("directive @%s is defined more than once", def.name)
+			}
+			if len(def.directives) != 0 {
+				annotations[def.name] = def.directives
+			}
 			dd := &schema.DirectiveDefinition{
 				Name:         def.name,
 				Description:  def.description,
@@ -755,10 +788,23 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 		if !def.isExtend {
 			continue
 		}
+		if def.kind == "directive" {
+			if dirDefs[def.name] == nil {
+				return nil, fmt.Errorf("cannot extend unknown directive @%s", def.name)
+			}
+			annotations[def.name] = append(annotations[def.name], def.directives...)
+			continue
+		}
 		if def.kind != "schema" {
 			if err := extendSDLType(def, types); err != nil {
 				return nil, err
 			}
+		}
+	}
+
+	if len(annotations) != 0 {
+		if err := applyDirectiveAnnotations(dirDefs, annotations); err != nil {
+			return nil, err
 		}
 	}
 
