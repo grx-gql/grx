@@ -569,6 +569,34 @@ func (builderShapeQuery) Value(ctx context.Context, args struct {
 	return &coverUser{ID: args.Input.Term}, nil
 }
 
+type arrayQuery struct{}
+
+func (arrayQuery) Pair(args struct{ Values [2]int }) [2]int {
+	return args.Values
+}
+
+func TestBuilderArrayArguments(t *testing.T) {
+	s, err := Build(Config{Query: arrayQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := s.Query.Fields["pair"].Resolver
+	pair := func(values []any) (any, error) {
+		return resolve(t.Context(), ResolveParams{Args: map[string]any{"values": values}})
+	}
+	if got, err := pair([]any{3, 7}); err != nil || got != [2]int{3, 7} {
+		t.Fatalf("pair = %v, %v", got, err)
+	}
+	for _, values := range [][]any{{}, {1}, {1, 2, 3}} {
+		if _, err := pair(values); err == nil || !strings.Contains(err.Error(), `argument "values": expected 2 items`) {
+			t.Fatalf("pair(%v) error = %v", values, err)
+		}
+	}
+	if _, err := pair([]any{1, "bad"}); err == nil {
+		t.Fatal("expected invalid array element error")
+	}
+}
+
 func TestBuilderSetValueAndTypeConflictBranches(t *testing.T) {
 	b, err := newBuilder(Config{
 		Enums: []EnumConfig{{
