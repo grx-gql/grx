@@ -37,11 +37,11 @@ type Executor struct {
 	Schema               *schema.Schema
 	Plugins              []plugins.Plugin
 	disableIntrospection bool
-	validation           validationOptions
 	maxSelectionDepth    int
 	maxSelectionCount    int
 	maxAliasCount        int
 	maxRootFieldCount    int
+	validation           validationOptions
 	maskInternalErrors   bool
 	clientErrorMessage   string
 	operationAuthorizer  OperationAuthorizer
