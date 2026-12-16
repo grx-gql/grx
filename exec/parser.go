@@ -1043,46 +1043,41 @@ func readUnicodeEscape(input string, start int) (rune, int, error) {
 // has common-indentation stripping and leading/trailing blank line removal
 // applied per the GraphQL specification.
 func readBlockString(input string, start int) (string, int, error) {
-	n := len(input)
-	bodyStart := start + 3
-	var raw strings.Builder
-	raw.Grow(64)
-	for j := bodyStart; j < n; {
-		// `\"""` → literal `"""` inside the value.
-		if j+3 < n && input[j] == '\\' && input[j+1] == '"' && input[j+2] == '"' && input[j+3] == '"' {
-			raw.WriteString(`"""`)
-			j += 4
+	const delimiter = `"""`
+	body := input[start+len(delimiter):]
+	pos := 0
+	for {
+		next := strings.Index(body[pos:], delimiter)
+		if next < 0 {
+			return "", 0, fmt.Errorf("unterminated block string")
+		}
+		end := pos + next
+		if end > 0 && body[end-1] == '\\' {
+			pos = end + len(delimiter)
 			continue
 		}
-		if j+2 < n && input[j] == '"' && input[j+1] == '"' && input[j+2] == '"' {
-			return blockStringValue(raw.String()), j + 3, nil
+
+		raw := body[:end]
+		if !utf8.ValidString(raw) {
+			return "", 0, fmt.Errorf("invalid UTF-8 source character")
 		}
-		// Allow inner closing `"""` only when escaped; stray `"` are fine.
-		if j+1 < n && input[j] == '"' && input[j+1] == '"' && (j+2 >= n || input[j+2] != '"') {
-			raw.WriteByte('"')
-			raw.WriteByte('"')
-			j += 2
-			continue
+		if pos != 0 {
+			raw = strings.ReplaceAll(raw, `\`+delimiter, delimiter)
 		}
-		if input[j] >= utf8.RuneSelf {
-			_, size := utf8.DecodeRuneInString(input[j:])
-			if size == 1 {
-				return "", 0, fmt.Errorf("invalid UTF-8 source character")
-			}
-			raw.WriteString(input[j : j+size])
-			j += size
-			continue
-		}
-		raw.WriteByte(input[j])
-		j++
+		return blockStringValue(raw), start + 2*len(delimiter) + end, nil
 	}
-	return "", 0, fmt.Errorf("unterminated block string")
 }
 
 // blockStringValue applies the spec-defined transformation for block strings:
 // split on line terminators, compute the common indent across non-first
 // non-blank lines, strip it, then drop leading and trailing blank lines.
 func blockStringValue(raw string) string {
+	if strings.IndexByte(raw, '\n') < 0 && strings.IndexByte(raw, '\r') < 0 {
+		if isBlankLine(raw) {
+			return ""
+		}
+		return raw
+	}
 	lines := splitBlockStringLines(raw)
 
 	commonIndent := -1
@@ -1095,15 +1090,17 @@ func blockStringValue(raw string) string {
 		if leading == len(line) {
 			continue // line is all whitespace; skip
 		}
+		if leading == 0 {
+			commonIndent = 0
+			break
+		}
 		if commonIndent < 0 || leading < commonIndent {
 			commonIndent = leading
 		}
 	}
 	if commonIndent > 0 {
 		for i := 1; i < len(lines); i++ {
-			if len(lines[i]) >= commonIndent {
-				lines[i] = lines[i][commonIndent:]
-			}
+			lines[i] = lines[i][min(commonIndent, len(lines[i])):]
 		}
 	}
 
