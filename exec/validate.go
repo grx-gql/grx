@@ -449,7 +449,7 @@ func validateDirectiveArguments(loc core.Location, d directive) []validationErro
 			}
 		}
 		if raw, ok := directiveArgumentValue(d.Args, "initialCount"); ok {
-			if _, ok := raw.(int); !ok {
+			if n, ok := raw.(int); !ok || !inGraphQLIntRange(int64(n)) {
 				return []validationError{newValidationError(loc, `Argument "initialCount" on directive "@stream" must be Int.`)}
 			}
 		}
@@ -782,4 +782,3 @@ func typeString(t schema.Type) string {
 	}
 	return t.Name()
 }
-

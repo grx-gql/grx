@@ -491,6 +491,26 @@ func TestIntLiteralRange(t *testing.T) {
 	}
 }
 
+func TestStreamInitialCountIntRange(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: incrementalQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil)
+	for _, value := range []string{"2147483648", "-2147483649"} {
+		req := core.Request{Query: "{ friends @stream(initialCount:" + value + ") { id } }"}
+		initial, patches := e.ExecuteIncremental(t.Context(), req)
+		if len(patches) != 0 || len(initial.Errors) != 1 || initial.Errors[0].Extensions["code"] != core.ErrorCodeValidationFailed {
+			t.Errorf("initialCount %s returned %+v and %d patches", value, initial, len(patches))
+		}
+	}
+	for _, value := range []string{"2147483647", "-2147483648"} {
+		if errs := valErrors(t, e, "{ friends @stream(initialCount:"+value+") { id } }"); len(errs) != 0 {
+			t.Errorf("valid Int %s rejected: %v", value, errs)
+		}
+	}
+}
+
 func TestValidationScalarLiteralAccepts(t *testing.T) {
 	e := newValExecutor(t)
 	// Valid literals must not produce validation errors.
