@@ -73,17 +73,12 @@ type Config struct {
 	Unions []UnionConfig
 }
 
-type customScalar struct {
-	scalar *Scalar
-	parse  func(input any) (any, error)
-}
-
 // Builder accumulates the type registry while a [Schema] is being
 // assembled. It is not safe for concurrent use; construct one per Build
 // call.
 type Builder struct {
 	types        map[string]Type
-	scalars      map[reflect.Type]customScalar
+	scalars      map[reflect.Type]*Scalar
 	enums        map[reflect.Type]*Enum
 	interfaces   map[reflect.Type]*Interface
 	unions       map[reflect.Type]*Union
@@ -160,7 +155,7 @@ func Build(config Config) (*Schema, error) {
 func newBuilder(config Config) (*Builder, error) {
 	builder := &Builder{
 		types:        builtinScalars(),
-		scalars:      map[reflect.Type]customScalar{},
+		scalars:      map[reflect.Type]*Scalar{},
 		enums:        map[reflect.Type]*Enum{},
 		interfaces:   map[reflect.Type]*Interface{},
 		unions:       map[reflect.Type]*Union{},
@@ -213,7 +208,7 @@ func (b *Builder) registerScalars(configs []ScalarConfig) error {
 			inputGoType:    goType,
 		}
 		b.types[config.Name] = scalar
-		b.scalars[goType] = customScalar{scalar: scalar, parse: config.Parse}
+		b.scalars[goType] = scalar
 	}
 	return nil
 }
@@ -510,24 +505,30 @@ func (b *Builder) setValue(target reflect.Value, raw any) error {
 		return nil
 	}
 	if scalar, ok := b.scalars[target.Type()]; ok {
-		rawValue := reflect.ValueOf(raw)
-		if rawValue.IsValid() && rawValue.Type().AssignableTo(target.Type()) {
-			target.Set(rawValue)
+		if value := reflect.ValueOf(raw); value.Type() == target.Type() || value.Type().AssignableTo(target.Type()) {
+			target.Set(value)
 			return nil
 		}
-		value, err := scalar.parse(raw)
+		value, err := scalar.parseFn(raw)
 		if err != nil {
 			return err
 		}
-		parsedValue := reflect.ValueOf(value)
-		if !parsedValue.Type().AssignableTo(target.Type()) && !parsedValue.Type().ConvertibleTo(target.Type()) {
-			return fmt.Errorf("cannot assign %T to %s", value, target.Type().String())
+		if value == nil {
+			return fmt.Errorf("scalar %s parser returned null, cannot assign to %s", scalar.Name(), target.Type())
 		}
-		if parsedValue.Type().AssignableTo(target.Type()) {
-			target.Set(parsedValue)
+		v := reflect.ValueOf(value)
+		if v.Kind() == target.Kind() && setScalarValue(target, v) {
 			return nil
 		}
-		target.Set(parsedValue.Convert(target.Type()))
+		if fitsScalarArray(v, target.Type()) {
+			reflect.Copy(target, v)
+			return nil
+		}
+		parsed, err := scalar.inputValue(value)
+		if err != nil {
+			return err
+		}
+		target.Set(reflect.ValueOf(parsed))
 		return nil
 	}
 
@@ -690,7 +691,7 @@ func (b *Builder) graphQLInputType(goType reflect.Type) (Type, error) {
 		return enumType, nil
 	}
 	if scalar, ok := b.scalars[baseType]; ok {
-		return scalar.scalar, nil
+		return scalar, nil
 	}
 	if baseType.Kind() == reflect.Slice || baseType.Kind() == reflect.Array {
 		itemType, err := b.graphQLInputType(baseType.Elem())
@@ -726,7 +727,7 @@ func (b *Builder) graphQLType(goType reflect.Type) (Type, error) {
 		return enumType, nil
 	}
 	if scalar, ok := b.scalars[baseType]; ok {
-		return scalar.scalar, nil
+		return scalar, nil
 	}
 	if interfaceType, ok := b.interfaces[baseType]; ok {
 		if err := b.populateInterface(interfaceType, baseType); err != nil {
@@ -980,7 +981,7 @@ func (b *Builder) parseDefaultValue(goType reflect.Type, raw string) (any, error
 		return enumType.Parse(raw)
 	}
 	if scalar, ok := b.scalars[baseType]; ok {
-		return scalar.scalar.Parse(raw)
+		return scalar.Parse(raw)
 	}
 
 	switch baseType.Kind() {

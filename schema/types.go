@@ -86,14 +86,30 @@ func (s *Scalar) Parse(value any) (any, error) {
 	if err != nil || parsed == nil {
 		return parsed, err
 	}
+	return s.inputValue(parsed)
+}
+
+func (s *Scalar) inputValue(parsed any) (any, error) {
+	if reflect.TypeOf(parsed) == s.inputGoType {
+		return parsed, nil
+	}
 	raw := reflect.ValueOf(parsed)
+	if raw.Kind() == reflect.String && s.inputGoType.Kind() == reflect.String || fitsScalarArray(raw, s.inputGoType) {
+		return raw.Convert(s.inputGoType).Interface(), nil
+	}
 	if raw.Type().AssignableTo(s.inputGoType) {
 		return parsed, nil
 	}
-	if !raw.Type().ConvertibleTo(s.inputGoType) {
+	if !raw.CanConvert(s.inputGoType) {
 		return nil, fmt.Errorf("scalar %s parser returned %T, cannot assign to %s", s.TypeName, parsed, s.inputGoType)
 	}
 	return raw.Convert(s.inputGoType).Interface(), nil
+}
+
+// Slice-to-array conversions require identical element types and enough elements.
+func fitsScalarArray(v reflect.Value, target reflect.Type) bool {
+	return v.Kind() == reflect.Slice && target.Kind() == reflect.Array &&
+		v.Len() >= target.Len() && v.Type().Elem() == target.Elem()
 }
 
 // Serialize converts a Go scalar value into a GraphQL response value.
