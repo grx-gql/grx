@@ -502,16 +502,11 @@ func validateDeferStreamLabels(op document) []validationError {
 	var errs []validationError
 
 	if op.Kind == operationMutation || op.Kind == operationSubscription {
-		for _, sel := range op.Selections {
-			if deferActive, _ := deferDirective(sel.Directives); deferActive {
-				errs = append(errs, newValidationError(sel.Location,
-					`@defer may not be used on root fields of a %s operation.`, op.Kind))
-			}
-			if streamActive, _, _ := streamDirective(sel.Directives); streamActive {
-				errs = append(errs, newValidationError(sel.Location,
-					`@stream may not be used on root fields of a %s operation.`, op.Kind))
-			}
+		var visited map[*fragmentDef]bool
+		if len(op.Fragments) != 0 {
+			visited = make(map[*fragmentDef]bool)
 		}
+		errs = validateRootIncrementalDirectives(&op, op.Selections, visited, errs)
 	}
 
 	// labels is allocated lazily so documents without @defer/@stream labels
@@ -526,8 +521,36 @@ func validateDeferStreamLabels(op document) []validationError {
 	return errs
 }
 
+// Fragment wrappers preserve the root level. Field selections start a new one.
+func validateRootIncrementalDirectives(op *document, selections []selection, visited map[*fragmentDef]bool, errs []validationError) []validationError {
+	for i := range selections {
+		sel := &selections[i]
+		if len(sel.Directives) != 0 {
+			if active, _ := deferDirective(sel.Directives); active {
+				errs = append(errs, newValidationError(sel.Location,
+					`@defer may not be used on root fields of a %s operation.`, op.Kind))
+			}
+			if active, _, _ := streamDirective(sel.Directives); active {
+				errs = append(errs, newValidationError(sel.Location,
+					`@stream may not be used on root fields of a %s operation.`, op.Kind))
+			}
+		}
+		switch {
+		case sel.isInlineFragment():
+			errs = validateRootIncrementalDirectives(op, sel.Selections, visited, errs)
+		case sel.isFragmentSpread():
+			if fd := op.Fragments[sel.FragmentSpread]; fd != nil && !visited[fd] {
+				visited[fd] = true
+				errs = validateRootIncrementalDirectives(op, fd.Selections, visited, errs)
+			}
+		}
+	}
+	return errs
+}
+
 func walkDeferStreamLabels(sels []selection, labels *map[string]bool, errs []validationError) []validationError {
-	for _, sel := range sels {
+	for i := range sels {
+		sel := &sels[i]
 		for _, label := range deferStreamLabels(sel.Directives) {
 			if *labels == nil {
 				*labels = make(map[string]bool)
@@ -539,12 +562,17 @@ func walkDeferStreamLabels(sels []selection, labels *map[string]bool, errs []val
 				(*labels)[label] = true
 			}
 		}
-		errs = walkDeferStreamLabels(sel.Selections, labels, errs)
+		if len(sel.Selections) != 0 {
+			errs = walkDeferStreamLabels(sel.Selections, labels, errs)
+		}
 	}
 	return errs
 }
 
 func deferStreamLabels(dirs []directive) []string {
+	if len(dirs) == 0 {
+		return nil
+	}
 	var out []string
 	if active, label := deferDirective(dirs); active && label != "" {
 		out = append(out, label)
@@ -774,4 +802,3 @@ func typeString(t schema.Type) string {
 	}
 	return t.Name()
 }
-
