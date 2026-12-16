@@ -117,6 +117,10 @@ func PrintSDL(s *Schema) string {
 		}
 	}
 
+	if s.Description != nil {
+		b.WriteString(quoteSDLString(*s.Description))
+		b.WriteByte('\n')
+	}
 	b.WriteString("schema")
 	writeAppliedDirectives(&b, s.Directives, s.DirectiveDefinitions)
 	b.WriteString(" {\n")

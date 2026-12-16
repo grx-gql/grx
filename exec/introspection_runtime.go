@@ -85,7 +85,10 @@ func introspectionRuntimeValue(source any, name string, args map[string]any) (an
 	case *schema.Schema:
 		switch name {
 		case "description":
-			return nil, nil
+			if typed.Description == nil {
+				return nil, nil
+			}
+			return *typed.Description, nil
 		case "queryType":
 			return typed.Query, nil
 		case "mutationType":
