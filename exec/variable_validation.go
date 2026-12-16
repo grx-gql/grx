@@ -12,6 +12,9 @@ type variableScope struct {
 }
 
 func validateVariablePositions(expected schema.Type, value any, defaultValue any, loc core.Location, variables variableScope) []validationError {
+	if len(variables.Types) == 0 {
+		return nil
+	}
 	if ref, ok := value.(variableRef); ok {
 		declared := variables.Types[ref.Name]
 		if declared == "" {

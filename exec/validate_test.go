@@ -302,11 +302,11 @@ func TestValidationHelperBranches(t *testing.T) {
 		{&schema.Enum{TypeName: "Role", Values: []schema.EnumValue{{Name: "ADMIN"}}}, "USER"},
 		{&schema.Enum{TypeName: "Role", Values: []schema.EnumValue{{Name: "ADMIN"}}}, 1},
 	} {
-		if errs := validateInputValue(tc.typ, tc.value, loc, "value"); len(errs) == 0 {
+		if errs := validateInputValue(tc.typ, tc.value, loc); len(errs) == 0 {
 			t.Fatalf("expected validation error for %T %#v", tc.typ, tc.value)
 		}
 	}
-	if errs := validateInputValue(&schema.List{OfType: intType}, int64(1), loc, "value"); len(errs) != 0 {
+	if errs := validateInputValue(&schema.List{OfType: intType}, int64(1), loc); len(errs) != 0 {
 		t.Fatalf("single list item should validate: %#v", errs)
 	}
 	oneOf := &schema.InputObject{TypeName: "One", IsOneOf: true, Fields: map[string]*schema.Field{
