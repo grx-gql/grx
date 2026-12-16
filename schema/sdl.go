@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -233,6 +234,16 @@ func formatSDLDefault(v any) (string, bool) {
 			return "true", true
 		}
 		return "false", true
+	case uint, uint8, uint16, uint32, uint64:
+		id := reflect.ValueOf(v).Uint()
+		// ID accepts strings too. The parser's integer literals stop at MaxInt64.
+		if id < 1<<63 {
+			return strconv.FormatUint(id, 10), true
+		}
+		var buf [22]byte // 20 decimal digits and two quotes
+		buf[0] = '"'
+		digits := strconv.AppendUint(buf[:1], id, 10)
+		return string(append(digits, '"')), true
 	case float64:
 		return strconv.FormatFloat(x, 'f', -1, 64), true
 	case int:
