@@ -49,6 +49,52 @@ Expose scalars sparingly - they become part of client contracts and tooling must
 
 </Callout>
 
+## Literal coercion and defaults
+
+Existing scalars can keep using `Parse` and `Serialize`. Use keyed fields in
+`schema.ScalarConfig` when upgrading because the struct has two additional
+optional fields. For example, a scalar can accept an enum token and reject the
+same word in quotes.
+
+```go
+type Code string
+
+func parseCodeLiteral(input schema.Literal) (any, error) {
+    token, ok := input.(schema.EnumLiteral)
+    if !ok {
+        return nil, fmt.Errorf("expected a Code token")
+    }
+    return Code(token), nil
+}
+
+func codeLiteral(value any) (schema.Literal, error) {
+    code, ok := value.(Code)
+    if !ok {
+        return nil, fmt.Errorf("expected Code, got %T", value)
+    }
+    return schema.EnumLiteral(code), nil
+}
+```
+
+Set `ParseLiteral: parseCodeLiteral` and `ValueToLiteral: codeLiteral` on the
+registration. Keep `Parse` for external variables and Go tag defaults, and
+`Serialize` for response values. Inline arguments and operation variable
+defaults use `ParseLiteral` when configured. Keep hooks pure because validation
+and execution can both call them. Nullable nulls bypass parsing. Within a
+composite literal, null is represented by `schema.NullLiteral{}`.
+
+`ValueToLiteral` converts a typed scalar to a GraphQL constant for SDL,
+introspection and scalar variables embedded in composite literals.
+Schema construction checks converted defaults for valid syntax and runs
+`ParseLiteral` when present. Return an error for invalid values.
+Use `schema.FormatLiteral` to print a constant with stable object key order.
+
+GraphQL `Int` is signed 32-bit. Custom scalars can receive integer literals
+through `schema.IntLiteral` across the full signed 64-bit range. Go has no
+implicit JavaScript BigInt conversion here. Larger integer tokens fail to
+parse. Use decimal strings for arbitrary precision and to avoid lost digits
+when a JSON decoder converts numbers to floats above 2^53.
+
 ## File uploads: the `Upload` scalar [#file-uploads]
 
 Use this when clients must send files with a GraphQL mutation. The HTTP

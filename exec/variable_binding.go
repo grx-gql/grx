@@ -68,11 +68,13 @@ func bindVariableValue(value any, scope operationVariableValues) (any, bool) {
 		if !present {
 			return nil, false
 		}
-		if ref, ok := raw.(variableRef); ok {
-			ref.Value = cloneVariableInput(ref.Value)
-			return ref, true
+		if source, ok := raw.(*operationVariable); ok {
+			typed.source = source
+			raw = source.value
 		}
-		return variableRef{Name: typed.Name, Value: cloneVariableInput(raw), HasValue: true}, true
+		typed.Value = cloneVariableInput(raw)
+		typed.HasValue = true
+		return typed, true
 	case map[string]any:
 		return bindVariableMap(typed, scope), true
 	case []any:

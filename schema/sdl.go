@@ -202,8 +202,8 @@ func formatField(f *Field, input bool, definitions map[string]*DirectiveDefiniti
 	}
 	sb.WriteString(": ")
 	sb.WriteString(f.Type.Name())
-	if input {
-		if s, ok := formatSDLDefault(f.DefaultValue); ok {
+	if input && f.DefaultValue != nil {
+		if s, ok := formatSDLLiteral(f.DefaultValue, f.Type); ok {
 			sb.WriteString(" = ")
 			sb.WriteString(s)
 		}
