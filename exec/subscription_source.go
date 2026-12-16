@@ -40,7 +40,7 @@ func (e *Executor) resolveSubscriptionSource(ctx context.Context, root *schema.O
 	}
 	source, err := e.invokeResolver(ctx, nil, field, nil, args)
 	for _, ender := range e.fieldEnders {
-		ender.FieldResolveEnd(ctx, fieldCtx, err)
+		e.callFieldEnd(ctx, ender, &fieldCtx, err)
 	}
 	if err != nil {
 		e.notifyError(ctx, err)
