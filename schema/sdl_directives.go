@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,16 +93,37 @@ func hasAppliedDirective(directives []AppliedDirective, name string) bool {
 }
 
 func formatDirectiveValue(value any, typ Type) string {
+	literal, ok := formatSDLLiteral(value, typ)
+	if !ok {
+		panic(fmt.Sprintf("cannot print SDL directive value of type %T", value))
+	}
+	return literal
+}
+
+func formatSDLLiteral(value any, typ Type) (string, bool) {
 	if value == nil {
-		return "null"
+		return "null", true
 	}
-	if nonNull, ok := typ.(*NonNull); ok {
-		return formatDirectiveValue(value, nonNull.OfType)
-	}
-	if _, ok := typ.(*Enum); ok {
-		if name, ok := value.(string); ok {
-			return name
+	switch t := typ.(type) {
+	case *NonNull:
+		return formatSDLLiteral(value, t.OfType)
+	case *List:
+		if _, list := value.([]any); !list {
+			raw := reflect.ValueOf(value)
+			if raw.Kind() != reflect.Slice && raw.Kind() != reflect.Array {
+				return formatSDLLiteral(value, t.OfType)
+			}
+			return formatSDLList(t.OfType, raw.Len(), func(i int) any { return raw.Index(i).Interface() })
 		}
+	case *Enum:
+		// A registered string may be the backing value of another member.
+		if t.nameByValue != nil {
+			if name, ok := t.nameByValue[enumValueKey(value)]; ok {
+				return name, true
+			}
+		}
+		name, ok := value.(string)
+		return name, ok
 	}
 	switch value := value.(type) {
 	case []any:
@@ -109,11 +131,7 @@ func formatDirectiveValue(value any, typ Type) string {
 		if list, ok := typ.(*List); ok {
 			itemType = list.OfType
 		}
-		parts := make([]string, len(value))
-		for i, item := range value {
-			parts[i] = formatDirectiveValue(item, itemType)
-		}
-		return "[" + strings.Join(parts, ", ") + "]"
+		return formatSDLList(itemType, len(value), func(i int) any { return value[i] })
 	case map[string]any:
 		names := make([]string, 0, len(value))
 		for name := range value {
@@ -126,13 +144,35 @@ func formatDirectiveValue(value any, typ Type) string {
 			if input, ok := typ.(*InputObject); ok && input.Fields[name] != nil {
 				fieldType = input.Fields[name].Type
 			}
-			parts[i] = name + ": " + formatDirectiveValue(value[name], fieldType)
+			part, ok := formatSDLLiteral(value[name], fieldType)
+			if !ok {
+				return "", false
+			}
+			parts[i] = name + ": " + part
 		}
-		return "{" + strings.Join(parts, ", ") + "}"
+		return "{" + strings.Join(parts, ", ") + "}", true
 	default:
-		if literal, ok := formatSDLDefault(value); ok {
-			return literal
-		}
-		panic(fmt.Sprintf("cannot print SDL directive value of type %T", value))
+		return formatSDLDefault(value)
 	}
+}
+
+func formatSDLList(itemType Type, count int, itemAt func(int) any) (string, bool) {
+	if count == 0 {
+		return "[]", true
+	}
+	var b strings.Builder
+	b.Grow(2 + 5*count)
+	b.WriteByte('[')
+	for i := range count {
+		part, ok := formatSDLLiteral(itemAt(i), itemType)
+		if !ok {
+			return "", false
+		}
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(part)
+	}
+	b.WriteByte(']')
+	return b.String(), true
 }
