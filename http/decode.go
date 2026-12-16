@@ -61,49 +61,19 @@ func decodeGraphQLHTTP(r *nethttp.Request, config Config) (decodedRequest, error
 }
 
 func parsePostGraphQLJSON(raw []byte, config Config) ([]core.GraphQLBody, error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 {
-		return nil, fmt.Errorf("empty request body")
-	}
-	if raw[0] == '[' {
-		var items []json.RawMessage
-		if err := json.Unmarshal(raw, &items); err != nil {
-			return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
-		}
-		out := make([]core.GraphQLBody, 0, len(items))
-		for _, item := range items {
-			var body core.GraphQLBody
-			if err := json.Unmarshal(item, &body); err != nil {
-				return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
-			}
-			if err := validateVariableBytes(body.Variables, config.MaxVariableBytes); err != nil {
-				return nil, err
-			}
-			if err := resolvePersistedQuery(&body, config); err != nil {
-				return nil, err
-			}
-			if strings.TrimSpace(body.Query) == "" {
-				return nil, fmt.Errorf("missing GraphQL query")
-			}
-			out = append(out, body)
-		}
-		return out, nil
-	}
-
-	var body core.GraphQLBody
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
-	}
-	if err := validateVariableBytes(body.Variables, config.MaxVariableBytes); err != nil {
+	bodies, err := parsePostGraphQLJSONLenient(bytes.TrimSpace(raw), config)
+	if err != nil {
 		return nil, err
 	}
-	if err := resolvePersistedQuery(&body, config); err != nil {
-		return nil, err
+	for i := range bodies {
+		if err := resolvePersistedQuery(&bodies[i], config); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(bodies[i].Query) == "" {
+			return nil, fmt.Errorf("missing GraphQL query")
+		}
 	}
-	if strings.TrimSpace(body.Query) == "" {
-		return nil, fmt.Errorf("missing GraphQL query")
-	}
-	return []core.GraphQLBody{body}, nil
+	return bodies, nil
 }
 
 // parseMultipartGraphQL decodes a GraphQL multipart request per
@@ -164,35 +134,34 @@ func parseMultipartGraphQL(r *nethttp.Request, config Config) ([]core.GraphQLBod
 // without enforcing the non-empty-query rule, which is checked after uploads
 // are injected.
 func parsePostGraphQLJSONLenient(raw []byte, config Config) ([]core.GraphQLBody, error) {
+	bodies, err := decodeOperationBodies(raw)
+	if err != nil || config.MaxVariableBytes <= 0 {
+		return bodies, err
+	}
+	for i := range bodies {
+		if err := validateVariableBytes(bodies[i].Variables, config.MaxVariableBytes); err != nil {
+			return nil, err
+		}
+	}
+	return bodies, nil
+}
+
+func decodeOperationBodies(raw []byte) ([]core.GraphQLBody, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("empty request body")
 	}
 	if raw[0] == '[' {
-		var items []json.RawMessage
-		if err := json.Unmarshal(raw, &items); err != nil {
+		var bodies []core.GraphQLBody
+		if err := json.Unmarshal(raw, &bodies); err != nil {
 			return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
 		}
-		out := make([]core.GraphQLBody, 0, len(items))
-		for _, item := range items {
-			var body core.GraphQLBody
-			if err := json.Unmarshal(item, &body); err != nil {
-				return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
-			}
-			if err := validateVariableBytes(body.Variables, config.MaxVariableBytes); err != nil {
-				return nil, err
-			}
-			out = append(out, body)
-		}
-		return out, nil
+		return bodies, nil
 	}
-	var body core.GraphQLBody
-	if err := json.Unmarshal(raw, &body); err != nil {
+	bodies := make([]core.GraphQLBody, 1)
+	if err := json.Unmarshal(raw, &bodies[0]); err != nil {
 		return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
 	}
-	if err := validateVariableBytes(body.Variables, config.MaxVariableBytes); err != nil {
-		return nil, err
-	}
-	return []core.GraphQLBody{body}, nil
+	return bodies, nil
 }
 
 func firstFileHeader(r *nethttp.Request, partName string) *multipart.FileHeader {
