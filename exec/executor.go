@@ -240,9 +240,17 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 		}
 	}()
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ctx, err = e.startRequest(ctx, req)
 	if err != nil {
 		return nil, e.maskError(err, false)
+	}
+	if len(e.Plugins) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	if err := e.notifyParsing(ctx, req); err != nil {
 		return nil, e.maskError(err, false)
@@ -308,6 +316,9 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 
 	source, err := e.resolveSubscriptionSource(ctx, root, field, rootField)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	sourceValue := reflect.ValueOf(source)
