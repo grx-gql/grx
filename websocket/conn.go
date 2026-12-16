@@ -448,6 +448,12 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 		defer c.conn.SetWriteDeadline(time.Time{})
 	}
 
+	// Publish the close while holding writeMu so a queued writer cannot
+	// send a frame between the close and the state change.
+	if opcode == OpcodeClose {
+		c.markClosed()
+	}
+
 	first := byte(0x80 | (opcode & 0x0F))
 	if rsv1 {
 		first |= 0x40
@@ -486,7 +492,6 @@ func (c *Conn) SendClose(code uint16, reason string) {
 	binary.BigEndian.PutUint16(body, code)
 	copy(body[2:], reason)
 	_ = c.writeFrame(OpcodeClose, body)
-	c.markClosed()
 }
 
 func (c *Conn) markClosed() {
