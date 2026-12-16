@@ -27,8 +27,6 @@ func WithExperimentalDisableErrorPropagation() ExecutorOption {
 	}
 }
 
-type propagationKey struct{ executor *Executor }
-
 func (e *Executor) propagationContext(ctx context.Context, doc document) context.Context {
 	if !e.allowPartialData {
 		return ctx
@@ -43,12 +41,4 @@ func (e *Executor) propagationContext(ctx context.Context, doc document) context
 		return context.WithValue(ctx, propagationKey{e}, false)
 	}
 	return ctx
-}
-
-func (e *Executor) partialData(ctx context.Context) bool {
-	return e.allowPartialData && ctx.Value(propagationKey{e}) == true
-}
-
-func (e *Executor) propagates(ctx context.Context, t schema.Type) bool {
-	return !isNullableGraphQLType(t) && !e.partialData(ctx)
 }
