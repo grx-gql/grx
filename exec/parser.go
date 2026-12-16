@@ -1,7 +1,9 @@
 package exec
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -91,7 +93,8 @@ type parser struct {
 	index        int
 	source       string
 	line         int
-	lineStart    int
+	column       int
+	position     int
 	nextLine     int
 	maxDepth     int // 0 = unlimited
 	variableUses []variableUse
@@ -102,15 +105,18 @@ type parser struct {
 func (p *parser) location(offset int) core.Location {
 	for offset >= p.nextLine {
 		p.line++
-		p.lineStart = p.nextLine
-		end := strings.IndexByte(p.source[p.lineStart:], '\n')
+		p.position = p.nextLine
+		p.column = 1
+		end := strings.IndexByte(p.source[p.position:], '\n')
 		if end < 0 {
 			p.nextLine = len(p.source) + 1
 		} else {
-			p.nextLine = p.lineStart + end + 1
+			p.nextLine = p.position + end + 1
 		}
 	}
-	return core.Location{Line: p.line, Column: offset - p.lineStart + 1}
+	p.column += sourceWidth(p.source[p.position:offset])
+	p.position = offset
+	return core.Location{Line: p.line, Column: p.column}
 }
 
 // parseDocument parses a GraphQL source containing one or more operations and
@@ -885,33 +891,40 @@ func newParseError(source string, offset int, format string, args ...any) error 
 	}
 }
 
-func locationForOffset(source string, offset int) core.Location {
-	line := 1
-	column := 1
-	if offset < 0 {
-		offset = 0
+// sourceWidth counts characters between token boundaries. In valid UTF-8
+// only continuation bytes start with 10. Count eight of them at a time.
+func sourceWidth(s string) int {
+	width := len(s)
+	for len(s) >= 8 {
+		word := binary.LittleEndian.Uint64([]byte(s[:8]))
+		const highBits = 0x8080808080808080
+		if word&highBits != 0 {
+			width -= bits.OnesCount64(word &^ (word << 1) & highBits)
+		}
+		s = s[8:]
 	}
-	if offset > len(source) {
-		offset = len(source)
-	}
-
-	for index := 0; index < offset; index++ {
-		switch source[index] {
-		case '\n':
-			line++
-			column = 1
-		case '\r':
-			line++
-			column = 1
-			if index+1 < offset && source[index+1] == '\n' {
-				index++
-			}
-		default:
-			column++
+	for i := 0; i < len(s); i++ {
+		if !utf8.RuneStart(s[i]) {
+			width--
 		}
 	}
+	return width
+}
 
-	return core.Location{Line: line, Column: column}
+func locationForOffset(source string, offset int) core.Location {
+	line, start := 1, 0
+	offset = min(max(offset, 0), len(source))
+	for i := 0; i < offset; i++ {
+		switch source[i] {
+		case '\n', '\r':
+			if source[i] == '\r' && i+1 < offset && source[i+1] == '\n' {
+				i++
+			}
+			line++
+			start = i + 1
+		}
+	}
+	return core.Location{Line: line, Column: sourceWidth(source[start:offset]) + 1}
 }
 
 // readString lexes a regular (non-block) string literal. The fast path returns
