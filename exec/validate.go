@@ -18,7 +18,7 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 	var errs []validationError
 	errs = append(errs, validateUniqueOperationNames(bundle)...)
 	errs = append(errs, validateLoneAnonymousOperation(bundle)...)
-	errs = append(errs, validateFragmentDefinitions(s, bundle.fragments)...)
+	errs = append(errs, validateFragmentDefinitions(s, bundle)...)
 	usedFragments := make(map[string]bool)
 	for _, op := range bundle.operations {
 		reachable := usedFragments
@@ -56,6 +56,9 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 }
 
 func validateUniqueOperationNames(bundle documentBundle) []validationError {
+	if len(bundle.operations) < 2 {
+		return nil
+	}
 	seen := make(map[string]core.Location)
 	var errs []validationError
 	for _, op := range bundle.operations {
@@ -65,10 +68,10 @@ func validateUniqueOperationNames(bundle documentBundle) []validationError {
 		if prev, dup := seen[op.Name]; dup {
 			errs = append(errs,
 				newValidationError(prev, `There can be only one operation named "%s".`, op.Name),
-				newValidationError(core.Location{Line: 1, Column: 1}, `There can be only one operation named "%s".`, op.Name),
+				newValidationError(op.Location, `There can be only one operation named "%s".`, op.Name),
 			)
 		} else {
-			seen[op.Name] = core.Location{Line: 1, Column: 1}
+			seen[op.Name] = op.Location
 		}
 	}
 	return errs
@@ -78,28 +81,28 @@ func validateLoneAnonymousOperation(bundle documentBundle) []validationError {
 	if len(bundle.operations) <= 1 {
 		return nil
 	}
+	var errs []validationError
 	for _, op := range bundle.operations {
 		if op.Name == "" {
-			return []validationError{
-				newValidationError(core.Location{Line: 1, Column: 1},
-					"This anonymous operation must be the only defined operation."),
-			}
+			errs = append(errs, newValidationError(op.Location,
+				"This anonymous operation must be the only defined operation."))
 		}
 	}
-	return nil
+	return errs
 }
 
-func validateFragmentDefinitions(s *schema.Schema, fragments map[string]*fragmentDef) []validationError {
+func validateFragmentDefinitions(s *schema.Schema, bundle documentBundle) []validationError {
 	var errs []validationError
-	for _, fd := range fragments {
-		loc := core.Location{Line: 1, Column: 1}
+	for _, fd := range bundle.fragments {
 		typeValue, ok := s.Types[fd.TypeCondition]
+		if ok && isCompositeType(typeValue) {
+			continue
+		}
+		loc := locationForOffset(bundle.source, fd.NameOffset)
 		if !ok {
 			errs = append(errs, newValidationError(loc,
 				`Unknown type "%s".`, fd.TypeCondition))
-			continue
-		}
-		if !isCompositeType(typeValue) {
+		} else {
 			errs = append(errs, newValidationError(loc,
 				`Fragment "%s" cannot condition on non composite type "%s".`, fd.Name, fd.TypeCondition))
 		}
@@ -329,7 +332,7 @@ func validateVariables(op document, fragments map[string]*fragmentDef, reachable
 	}
 	for name, used := range declared {
 		if !used {
-			errs = append(errs, newValidationError(op.Location, `Variable "$%s" is never used in operation "%s".`, name, op.Name))
+			errs = append(errs, newValidationError(op.VariableDefinitions[name].Location, `Variable "$%s" is never used in operation "%s".`, name, op.Name))
 		}
 	}
 	return errs
@@ -465,12 +468,15 @@ func validateVariableDefinitions(s *schema.Schema, op document) []validationErro
 		return nil
 	}
 	var errs []validationError
-	seen := make(map[string]int, len(op.Variables))
-	for _, name := range op.Variables {
-		seen[name]++
-		if seen[name] == 2 {
-			errs = append(errs, newValidationError(core.Location{Line: 1, Column: 1},
-				`There can be only one variable named "$%s".`, name))
+	// The parser records every declaration in order and one definition per name.
+	if len(op.Variables) > len(op.VariableDefinitions) {
+		seen := make(map[string]int, len(op.VariableDefinitions))
+		for _, name := range op.Variables {
+			seen[name]++
+			if seen[name] == 2 {
+				errs = append(errs, newValidationError(op.VariableDefinitions[name].Location,
+					`There can be only one variable named "$%s".`, name))
+			}
 		}
 	}
 	for _, name := range op.Variables {
@@ -481,14 +487,15 @@ func validateVariableDefinitions(s *schema.Schema, op document) []validationErro
 		}
 		t, ok := s.Types[base]
 		if !ok {
-			errs = append(errs, newValidationError(core.Location{Line: 1, Column: 1}, `Unknown type "%s".`, base))
+			errs = append(errs, newValidationError(op.VariableDefinitions[name].Location, `Unknown type "%s".`, base))
 			continue
 		}
 		if !isInputType(t) {
-			errs = append(errs, newValidationError(core.Location{Line: 1, Column: 1},
+			errs = append(errs, newValidationError(op.VariableDefinitions[name].Location,
 				`Variable "$%s" cannot be non-input type "%s".`, name, typeRef))
+			continue
 		}
-		if definition := op.VariableDefinitions[name]; definition.HasDefault && isInputType(t) {
+		if definition := op.VariableDefinitions[name]; definition.HasDefault {
 			errs = append(errs, validateInputValue(variableTypeFromReference(s, typeRef), definition.DefaultValue, definition.Location, name)...)
 		}
 	}
@@ -774,4 +781,3 @@ func typeString(t schema.Type) string {
 	}
 	return t.Name()
 }
-
