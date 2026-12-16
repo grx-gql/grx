@@ -37,9 +37,7 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 			errs = append(errs, validateVariables(op, bundle.fragments, reachable)...)
 		}
 		errs = append(errs, validateVariableDefinitions(s, op)...)
-		if op.Kind == operationMutation || op.Kind == operationSubscription {
-			errs = append(errs, validateRootIncrementalDirectives(op)...)
-		}
+		errs = append(errs, validateRootIncrementalDirectives(op)...)
 		errs = walkDeferStreamLabels(op.Selections, labels, errs)
 		root, rootErr := rootObjectForKind(s, op.Kind)
 		if rootErr != nil {
@@ -502,14 +500,17 @@ func validateVariableDefinitions(s *schema.Schema, op document) []validationErro
 
 func validateRootIncrementalDirectives(op document) []validationError {
 	var errs []validationError
-	for _, sel := range op.Selections {
-		if deferActive, _ := deferDirective(sel.Directives); deferActive {
-			errs = append(errs, newValidationError(sel.Location,
-				`@defer may not be used on root fields of a %s operation.`, op.Kind))
-		}
-		if streamActive, _, _ := streamDirective(sel.Directives); streamActive {
-			errs = append(errs, newValidationError(sel.Location,
-				`@stream may not be used on root fields of a %s operation.`, op.Kind))
+
+	if op.Kind == operationMutation || op.Kind == operationSubscription {
+		for _, sel := range op.Selections {
+			if deferActive, _ := deferDirective(sel.Directives); deferActive {
+				errs = append(errs, newValidationError(sel.Location,
+					`@defer may not be used on root fields of a %s operation.`, op.Kind))
+			}
+			if streamActive, _, _ := streamDirective(sel.Directives); streamActive {
+				errs = append(errs, newValidationError(sel.Location,
+					`@stream may not be used on root fields of a %s operation.`, op.Kind))
+			}
 		}
 	}
 	return errs
