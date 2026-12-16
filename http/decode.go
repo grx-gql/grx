@@ -153,6 +153,9 @@ func parseMultipartGraphQL(r *nethttp.Request, config Config) ([]core.GraphQLBod
 	}
 
 	for i := range bodies {
+		if err := resolvePersistedQuery(&bodies[i], config); err != nil {
+			return nil, err
+		}
 		if strings.TrimSpace(bodies[i].Query) == "" {
 			return nil, fmt.Errorf("missing GraphQL query")
 		}
