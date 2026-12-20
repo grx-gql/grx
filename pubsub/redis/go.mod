@@ -8,7 +8,7 @@ replace github.com/grx-gql/grx => ../../
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/grx-gql/grx v0.9.0
-	github.com/redis/go-redis/v9 v9.24.0
+	github.com/redis/go-redis/v9 v9.24.1
 )
 
 require (
