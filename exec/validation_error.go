@@ -25,8 +25,8 @@ func newValidationError(loc core.Location, format string, args ...any) validatio
 
 func validationResponse(errs []validationError) core.Response {
 	out := make([]core.Error, len(errs))
-	for i, err := range errs {
-		out[i] = core.NewValidationError(err)
+	for i := range errs {
+		out[i] = core.NewValidationError(&errs[i])
 	}
 	return core.Response{Errors: out}
 }
