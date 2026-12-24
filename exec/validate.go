@@ -458,6 +458,33 @@ func validateDirectiveArguments(loc core.Location, d directive) []validationErro
 	return nil
 }
 
+// Fragment wrappers preserve the root level. Field selections start a new one.
+func validateRootIncrementalSelections(op *document, selections []selection, visited map[*fragmentDef]bool, errs []validationError) []validationError {
+	for i := range selections {
+		sel := &selections[i]
+		if len(sel.Directives) != 0 {
+			if active, _ := deferDirective(sel.Directives); active {
+				errs = append(errs, newValidationError(sel.Location,
+					`@defer may not be used on root fields of a %s operation.`, op.Kind))
+			}
+			if active, _, _ := streamDirective(sel.Directives); active {
+				errs = append(errs, newValidationError(sel.Location,
+					`@stream may not be used on root fields of a %s operation.`, op.Kind))
+			}
+		}
+		switch {
+		case sel.isInlineFragment():
+			errs = validateRootIncrementalSelections(op, sel.Selections, visited, errs)
+		case sel.isFragmentSpread():
+			if fd := op.Fragments[sel.FragmentSpread]; fd != nil && !visited[fd] {
+				visited[fd] = true
+				errs = validateRootIncrementalSelections(op, fd.Selections, visited, errs)
+			}
+		}
+	}
+	return errs
+}
+
 // validateVariableDefinitions enforces variable name uniqueness, that every
 // declared variable type names a known type, and that the type is an input
 // type (scalar, enum, or input object) per the GraphQL spec.
@@ -507,16 +534,11 @@ func validateDeferStreamLabels(op document) []validationError {
 	var errs []validationError
 
 	if op.Kind == operationMutation || op.Kind == operationSubscription {
-		for _, sel := range op.Selections {
-			if deferActive, _ := deferDirective(sel.Directives); deferActive {
-				errs = append(errs, newValidationError(sel.Location,
-					`@defer may not be used on root fields of a %s operation.`, op.Kind))
-			}
-			if streamActive, _, _ := streamDirective(sel.Directives); streamActive {
-				errs = append(errs, newValidationError(sel.Location,
-					`@stream may not be used on root fields of a %s operation.`, op.Kind))
-			}
+		var visited map[*fragmentDef]bool
+		if len(op.Fragments) != 0 {
+			visited = make(map[*fragmentDef]bool)
 		}
+		errs = validateRootIncrementalSelections(&op, op.Selections, visited, errs)
 	}
 
 	// labels is allocated lazily so documents without @defer/@stream labels
