@@ -501,7 +501,9 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 		errors = append(errors, flatErrs...)
 	}
 
-	if collector != nil {
+	if collector != nil && arena.incrementalV17 && (len(defers) > 0 || arena.projections.active()) {
+		flat = e.planV17Defers(ctx, v17Plan{arena: arena, object: object, source: source, path: path, fragments: fragments, fields: flat}, selections, defers)
+	} else if collector != nil {
 		for _, d := range defers {
 			collector.addDefer(ctx, object, source, d.selections, fragments, clonePath(path), d.label)
 		}

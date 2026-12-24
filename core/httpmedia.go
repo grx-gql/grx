@@ -45,8 +45,15 @@ type mediaPreference struct {
 // media type. Specific ranges override wildcards, including explicit q=0
 // exclusions. An absent Accept header selects the legacy application/json.
 func NegotiateResponseContentType(accept []string) (string, bool) {
+	media, quality := ResponseMediaPreference(accept)
+	return media, quality > 0
+}
+
+// ResponseMediaPreference reports the negotiated JSON media type and its
+// quality so transports can compare it with other acceptable representations.
+func ResponseMediaPreference(accept []string) (string, float64) {
 	if len(accept) == 0 {
-		return MediaTypeJSON, true
+		return MediaTypeJSON, 1
 	}
 	types := [2]string{MediaTypeGraphQLResponse, MediaTypeJSON}
 	preferences := [2]mediaPreference{{specificity: -1}, {specificity: -1}}
@@ -79,7 +86,7 @@ func NegotiateResponseContentType(accept []string) (string, bool) {
 			best, quality = types[index], preference.quality
 		}
 	}
-	return best, best != ""
+	return best, quality
 }
 
 func parseAcceptCandidate(part string) (acceptCandidate, bool) {
