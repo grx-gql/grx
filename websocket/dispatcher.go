@@ -150,6 +150,9 @@ func (d *dispatcher) run(ctx context.Context) {
 				return
 			}
 			d.startSubscription(msg)
+			if d.conn.isClosed() {
+				return
+			}
 			d.refreshReadDeadline()
 		case "complete":
 			d.cancelSubscription(msg.ID)
