@@ -96,7 +96,8 @@ func newGraphQLHandler(t *testing.T) http.Handler {
 func assertCORS(t *testing.T, serveRequest serve) {
 	t.Helper()
 
-	preflight := httptest.NewRequest(http.MethodOptions, "http://api.example.com/graphql", nil)
+	preflight := httptest.NewRequest(http.MethodOptions, "/graphql", nil)
+	preflight.Host = "api.example.com"
 	preflight.Header.Set("Origin", "https://app.example.com")
 	preflight.Header.Set("Access-Control-Request-Method", http.MethodPost)
 	preflight.Header.Set("Access-Control-Request-Headers", "content-type")
@@ -112,7 +113,8 @@ func assertCORS(t *testing.T, serveRequest serve) {
 		t.Fatalf("preflight allow origin = %q", got)
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "http://api.example.com/graphql", bytes.NewBufferString(`{"query":"{ hello }"}`))
+	request := httptest.NewRequest(http.MethodPost, "/graphql", bytes.NewBufferString(`{"query":"{ hello }"}`))
+	request.Host = "api.example.com"
 	request.Header.Set("Origin", "https://app.example.com")
 	request.Header.Set("Content-Type", "application/json")
 	response, err = serveRequest(request)
