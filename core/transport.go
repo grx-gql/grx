@@ -1,12 +1,12 @@
 package core
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 // Transport plugs a GraphQL protocol (WebSocket subscriptions, SSE,
@@ -91,23 +91,48 @@ func DecodeGraphQLParameters(parameters url.Values) (GraphQLBody, error) {
 	return body, nil
 }
 
+// json.Encoder serializes the complete value before its first Write. Delay
+// committing the headers until then, without copying the encoded body.
+type jsonResponseWriter struct {
+	dst       http.ResponseWriter
+	status    int
+	mediaType string
+	committed bool
+}
+
+func (w *jsonResponseWriter) Write(data []byte) (int, error) {
+	if !w.committed {
+		w.committed = true
+		w.dst.Header().Set("Content-Type", w.mediaType)
+		w.dst.WriteHeader(w.status)
+	}
+	return w.dst.Write(data)
+}
+
+var jsonWriterPool = sync.Pool{New: func() any { return new(jsonResponseWriter) }}
+
 // WriteGraphQLResponse writes value using the GraphQL-over-HTTP response
 // media type. charset=utf-8 is appended when not already present.
 func WriteGraphQLResponse(w http.ResponseWriter, status int, mediaType string, value any) {
-	buf := responseDataBufPool.Get().(*bytes.Buffer)
-	buf.Reset()
-	defer responseDataBufPool.Put(buf)
-	if err := json.NewEncoder(buf).Encode(value); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	const charset = "; charset=utf-8"
+	switch mediaType {
+	case MediaTypeJSON:
+		mediaType = MediaTypeJSON + charset
+	case MediaTypeGraphQLResponse:
+		mediaType = MediaTypeGraphQLResponse + charset
+	default:
+		if !strings.Contains(mediaType, "charset=") {
+			mediaType += charset
+		}
 	}
-	if !strings.Contains(mediaType, "charset=") {
-		mediaType += "; charset=utf-8"
-	}
-	w.Header().Set("Content-Type", mediaType)
-	w.WriteHeader(status)
-	if _, err := buf.WriteTo(w); err != nil {
-		return
+	writer := jsonWriterPool.Get().(*jsonResponseWriter)
+	*writer = jsonResponseWriter{dst: w, status: status, mediaType: mediaType}
+	err := json.NewEncoder(writer).Encode(value)
+	committed := writer.committed
+	*writer = jsonResponseWriter{}
+	jsonWriterPool.Put(writer)
+	if err != nil && !committed {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
 }
 

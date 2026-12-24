@@ -110,7 +110,7 @@ func (w *failingJSONWriter) Write([]byte) (int, error) {
 func TestWriteJSONHandlesEncoderError(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WriteJSON(rec, http.StatusOK, map[string]any{"bad": make(chan int)})
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "unsupported type") {
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != "Internal Server Error\n" {
 		t.Fatalf("status = %d, body = %q", rec.Code, rec.Body.String())
 	}
 }
@@ -120,5 +120,19 @@ func TestWriteJSONStopsAfterWriteError(t *testing.T) {
 	WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	if w.writes != 1 {
 		t.Fatalf("attempted %d writes", w.writes)
+	}
+}
+
+type failingPayload struct{}
+
+func (failingPayload) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("sensitive internal detail")
+}
+
+func TestWriteJSONDoesNotExposeMarshalerErrors(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteJSON(rec, http.StatusAccepted, failingPayload{})
+	if rec.Code != 500 || rec.Body.String() != "Internal Server Error\n" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("unexpected encoding error response: %d %q %q", rec.Code, rec.Body.String(), rec.Header())
 	}
 }
