@@ -29,6 +29,44 @@ func TestParsePostGraphQLJSONBatch(t *testing.T) {
 	}
 }
 
+func TestBatchDecodingPreservesPerOperationValidation(t *testing.T) {
+	query := "{a}"
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(query)))
+	raw := []byte(fmt.Sprintf(` [{"query":"{b}"},{"extensions":{"persistedQuery":{"version":1,"sha256Hash":"%s"}}}] `, hash))
+	bodies, err := parsePostGraphQLJSON(raw, Config{PersistedQueries: map[string]string{hash: query}})
+	if err != nil || len(bodies) != 2 || bodies[0].Query != "{b}" || bodies[1].Query != query {
+		t.Fatalf("batch = %#v, error = %v", bodies, err)
+	}
+	raw = []byte(`[{"query":"{a}"},{"query":"{b}","variables":{"v":"long"}}]`)
+	for _, parse := range []func([]byte, Config) ([]core.GraphQLBody, error){parsePostGraphQLJSON, parsePostGraphQLJSONLenient} {
+		if _, err := parse(raw, Config{MaxVariableBytes: 8}); err == nil || !strings.Contains(err.Error(), "variables exceed") {
+			t.Fatalf("expected variable limit error on second operation, got %v", err)
+		}
+	}
+}
+
+func BenchmarkDecodePostGraphQLJSON(b *testing.B) {
+	const operation = `{"query":"{hello}"}`
+	for _, scenario := range []struct {
+		name string
+		body string
+	}{
+		{"single", operation},
+		{"singleton batch", "[" + operation + "]"},
+		{"batch", "[" + strings.Repeat(operation+",", 19) + operation + "]"},
+	} {
+		b.Run(scenario.name, func(b *testing.B) {
+			raw := []byte(scenario.body)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := parsePostGraphQLJSON(raw, Config{}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestParsePostGraphQLJSONPersistedQuery(t *testing.T) {
 	q := `{__typename}`
 	h := sha256.Sum256([]byte(q))
@@ -92,6 +130,45 @@ func (s *seqExecutor) Subscribe(ctx context.Context, req core.Request) (<-chan c
 
 func (s *seqExecutor) OperationKind(req core.Request) (core.OperationKind, error) {
 	return core.OperationQuery, nil
+}
+
+type cancelingExecutor struct {
+	seqExecutor
+	cancel context.CancelFunc
+}
+
+func (e *cancelingExecutor) Execute(ctx context.Context, req core.Request) core.Response {
+	e.cancel()
+	return e.seqExecutor.Execute(ctx, req)
+}
+
+func TestTransportStopsOnCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		body      string
+		wantCalls int
+	}{
+		{"already canceled", `{"query":"{a}"}`, 0},
+		{"during execution", `{"query":"{a}"}`, 1},
+		{"during batch", `[{"query":"{a}"},{"query":"{b}"}]`, 1},
+		{"last batch item", `[{"query":"{a}"}]`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.wantCalls == 0 {
+				cancel()
+			}
+			ex := &cancelingExecutor{cancel: cancel}
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/graphql", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			New().Serve(rec, req, ex)
+			if ex.step != tc.wantCalls || rec.Body.Len() != 0 {
+				t.Fatalf("executed %d operations, body %q", ex.step, rec.Body.String())
+			}
+		})
+	}
 }
 
 func TestTransportServeExecutesJSONBatch(t *testing.T) {
@@ -376,5 +453,37 @@ func TestParsePostGraphQLJSONInvalidBatchItem(t *testing.T) {
 	raw, _ := json.Marshal([]json.RawMessage{json.RawMessage(`{`)})
 	if _, err := parsePostGraphQLJSON(raw, Config{}); err == nil {
 		t.Fatal("expected invalid batch item")
+	}
+}
+
+func TestBatchChecksOperationsInOrder(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`[{},{"variables":42}]`, "missing GraphQL query"},
+		{`[{"query":"x","variables":{"x":1}},{}]`, "variables exceed"},
+		{`[{"query":"x"},null,{"variables":42}]`, "missing GraphQL query"},
+		{`[{},]`, "invalid GraphQL JSON body"},
+		{`[{"query":"x"}] []`, "invalid GraphQL JSON body"},
+		{`[{"query":"x"},{"query":"y"}`, "invalid GraphQL JSON body"},
+	} {
+		if _, err := parsePostGraphQLJSON([]byte(tc.raw), Config{MaxVariableBytes: 4}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: expected %q, got %v", tc.raw, tc.want, err)
+		}
+	}
+}
+
+func TestMultipartBatchChecksVariableLimitBeforeNextOperation(t *testing.T) {
+	raw := []byte(`[{"variables":{"x":1}},{"variables":42}]`)
+	if _, err := parsePostGraphQLJSONLenient(raw, Config{MaxVariableBytes: 4}); err == nil || !strings.Contains(err.Error(), "variables exceed") {
+		t.Fatalf("expected first operation's variable limit error, got %v", err)
+	}
+}
+
+func BenchmarkRejectFirstBatchOperation(b *testing.B) {
+	raw := []byte(`[{}` + strings.Repeat(`,{"query":"{x}","variables":{"id":42}}`, 99) + "]")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := parsePostGraphQLJSON(raw, Config{}); err == nil {
+			b.Fatal("expected missing query")
+		}
 	}
 }
