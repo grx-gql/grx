@@ -45,14 +45,8 @@ func decodeGraphQLHTTP(r *nethttp.Request, config Config) (decodedRequest, error
 		if err != nil {
 			return decodedRequest{}, err
 		}
-		if err := validateVariableBytes(body.Variables, config.MaxVariableBytes); err != nil {
+		if err := validateOperation(&body, config); err != nil {
 			return decodedRequest{}, err
-		}
-		if err := resolvePersistedQuery(&body, config); err != nil {
-			return decodedRequest{}, err
-		}
-		if strings.TrimSpace(body.Query) == "" {
-			return decodedRequest{}, fmt.Errorf("missing GraphQL query")
 		}
 		return decodedRequest{bodies: []core.GraphQLBody{body}}, nil
 	default:
@@ -61,19 +55,55 @@ func decodeGraphQLHTTP(r *nethttp.Request, config Config) (decodedRequest, error
 }
 
 func parsePostGraphQLJSON(raw []byte, config Config) ([]core.GraphQLBody, error) {
-	bodies, err := parsePostGraphQLJSONLenient(bytes.TrimSpace(raw), config)
-	if err != nil {
-		return nil, err
-	}
-	for i := range bodies {
-		if err := resolvePersistedQuery(&bodies[i], config); err != nil {
+	raw = bytes.TrimSpace(raw)
+	// A single operation (including a one-element batch) does not need
+	// a streaming decoder. Let encoding/json recognize nested values and
+	// escaped delimiters rather than trying to split JSON on commas.
+	if len(raw) == 0 || raw[0] != '[' || (raw[len(raw)-1] == ']' && json.Valid(raw[1:len(raw)-1])) {
+		bodies, err := decodeOperationBodies(raw)
+		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(bodies[i].Query) == "" {
-			return nil, fmt.Errorf("missing GraphQL query")
+		if err := validateOperation(&bodies[0], config); err != nil {
+			return nil, err
+		}
+		return bodies, nil
+	}
+
+	// Check the complete JSON envelope before any persisted-query writes.
+	// Decode directly into each slot and stop at the first invalid operation.
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("invalid GraphQL JSON body: malformed batch")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	var bodies []core.GraphQLBody
+	for decoder.More() {
+		bodies = append(bodies, core.GraphQLBody{})
+		body := &bodies[len(bodies)-1]
+		if err := decoder.Decode(body); err != nil {
+			return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
+		}
+		if err := validateOperation(body, config); err != nil {
+			return nil, err
 		}
 	}
 	return bodies, nil
+}
+
+func validateOperation(body *core.GraphQLBody, config Config) error {
+	if err := validateVariableBytes(body.Variables, config.MaxVariableBytes); err != nil {
+		return err
+	}
+	if err := resolvePersistedQuery(body, config); err != nil {
+		return err
+	}
+	if strings.TrimSpace(body.Query) == "" {
+		return fmt.Errorf("missing GraphQL query")
+	}
+	return nil
 }
 
 // parseMultipartGraphQL decodes a GraphQL multipart request per

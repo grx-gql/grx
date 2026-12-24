@@ -52,6 +52,7 @@ func BenchmarkDecodePostGraphQLJSON(b *testing.B) {
 		body string
 	}{
 		{"single", operation},
+		{"singleton batch", "[" + operation + "]"},
 		{"batch", "[" + strings.Repeat(operation+",", 19) + operation + "]"},
 	} {
 		b.Run(scenario.name, func(b *testing.B) {
@@ -413,5 +414,30 @@ func TestParsePostGraphQLJSONInvalidBatchItem(t *testing.T) {
 	raw, _ := json.Marshal([]json.RawMessage{json.RawMessage(`{`)})
 	if _, err := parsePostGraphQLJSON(raw, Config{}); err == nil {
 		t.Fatal("expected invalid batch item")
+	}
+}
+
+func TestBatchChecksOperationsInOrder(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`[{},{"variables":42}]`, "missing GraphQL query"},
+		{`[{"query":"x","variables":{"x":1}},{}]`, "variables exceed"},
+		{`[{"query":"x"},null,{"variables":42}]`, "missing GraphQL query"},
+		{`[{},]`, "invalid GraphQL JSON body"},
+		{`[{"query":"x"}] []`, "invalid GraphQL JSON body"},
+		{`[{"query":"x"},{"query":"y"}`, "invalid GraphQL JSON body"},
+	} {
+		if _, err := parsePostGraphQLJSON([]byte(tc.raw), Config{MaxVariableBytes: 4}); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: expected %q, got %v", tc.raw, tc.want, err)
+		}
+	}
+}
+
+func BenchmarkRejectFirstBatchOperation(b *testing.B) {
+	raw := []byte(`[{}` + strings.Repeat(`,{"query":"{x}","variables":{"id":42}}`, 99) + "]")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := parsePostGraphQLJSON(raw, Config{}); err == nil {
+			b.Fatal("expected missing query")
+		}
 	}
 }
