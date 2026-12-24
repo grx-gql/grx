@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -37,7 +36,7 @@ func writeDirectiveDefinitions(b *strings.Builder, definitions map[string]*Direc
 
 func writeInputValue(b *strings.Builder, value InputValue, definitions map[string]*DirectiveDefinition) {
 	if value.Description != "" {
-		fmt.Fprintf(b, "%s ", strconv.Quote(value.Description))
+		fmt.Fprintf(b, "%s ", quoteSDLString(value.Description))
 	}
 	fmt.Fprintf(b, "%s: %s", value.Name, value.Type.Name())
 	if value.DefaultValue != nil {
@@ -46,7 +45,7 @@ func writeInputValue(b *strings.Builder, value InputValue, definitions map[strin
 	if value.IsDeprecated && !hasAppliedDirective(value.Directives, "deprecated") {
 		b.WriteString(" @deprecated")
 		if value.DeprecationReason != nil {
-			fmt.Fprintf(b, "(reason: %s)", strconv.Quote(*value.DeprecationReason))
+			fmt.Fprintf(b, "(reason: %s)", quoteSDLString(*value.DeprecationReason))
 		}
 	}
 	writeAppliedDirectives(b, value.Directives, definitions)

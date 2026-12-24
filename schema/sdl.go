@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -33,7 +34,7 @@ func PrintSDL(s *Schema) string {
 			writeDescription(&b, typed.Description)
 			fmt.Fprintf(&b, "scalar %s", typed.Name())
 			if typed.SpecifiedByURL != "" && !hasAppliedDirective(typed.Directives, "specifiedBy") {
-				fmt.Fprintf(&b, " @specifiedBy(url: %s)", strconv.Quote(typed.SpecifiedByURL))
+				fmt.Fprintf(&b, " @specifiedBy(url: %s)", quoteSDLString(typed.SpecifiedByURL))
 			}
 			writeAppliedDirectives(&b, typed.Directives, s.DirectiveDefinitions)
 			b.WriteString("\n\n")
@@ -52,7 +53,7 @@ func PrintSDL(s *Schema) string {
 				if v.IsDeprecated && !hasAppliedDirective(v.Directives, "deprecated") {
 					b.WriteString(" @deprecated")
 					if v.DeprecationReason != nil && *v.DeprecationReason != "" {
-						fmt.Fprintf(&b, "(reason: %s)", strconv.Quote(*v.DeprecationReason))
+						fmt.Fprintf(&b, "(reason: %s)", quoteSDLString(*v.DeprecationReason))
 					}
 				}
 				writeAppliedDirectives(&b, v.Directives, s.DirectiveDefinitions)
@@ -211,7 +212,7 @@ func formatField(f *Field, input bool, definitions map[string]*DirectiveDefiniti
 	if f.IsDeprecated && !hasAppliedDirective(f.Directives, "deprecated") {
 		sb.WriteString(" @deprecated")
 		if f.DeprecationReason != nil && *f.DeprecationReason != "" {
-			fmt.Fprintf(&sb, "(reason: %s)", strconv.Quote(*f.DeprecationReason))
+			fmt.Fprintf(&sb, "(reason: %s)", quoteSDLString(*f.DeprecationReason))
 		}
 	}
 	writeAppliedDirectives(&sb, f.Directives, definitions)
@@ -221,13 +222,27 @@ func formatField(f *Field, input bool, definitions map[string]*DirectiveDefiniti
 
 func FormatSDLDefault(v any) (string, bool) { return formatSDLDefault(v) }
 
+// GraphQL accepts JSON string escapes. Go-only escapes such as \x00 are invalid.
+func quoteSDLString(value string) string {
+	for i := 0; i < len(value); i++ {
+		if value[i] < ' ' || value[i] == '"' || value[i] == '\\' {
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				panic(fmt.Errorf("quote GraphQL string: %w", err))
+			}
+			return string(encoded)
+		}
+	}
+	return `"` + value + `"`
+}
+
 func formatSDLDefault(v any) (string, bool) {
 	if v == nil {
 		return "", false
 	}
 	switch x := v.(type) {
 	case string:
-		return strconv.Quote(x), true
+		return quoteSDLString(x), true
 	case bool:
 		if x {
 			return "true", true

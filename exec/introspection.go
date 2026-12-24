@@ -56,7 +56,7 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return strconv.Quote(raw), true
+		return schema.FormatSDLDefault(raw)
 	case "Boolean":
 		raw, ok := value.(bool)
 		if !ok {
@@ -86,7 +86,7 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 	case "ID":
 		switch raw := value.(type) {
 		case string:
-			return strconv.Quote(raw), true
+			return schema.FormatSDLDefault(raw)
 		case int, int8, int16, int32, int64:
 			return strconv.FormatInt(reflect.ValueOf(value).Int(), 10), true
 		case uint, uint8, uint16, uint32:
@@ -96,7 +96,7 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 		}
 	default:
 		if raw, ok := value.(string); ok {
-			return strconv.Quote(raw), true
+			return schema.FormatSDLDefault(raw)
 		}
 		return "", false
 	}
