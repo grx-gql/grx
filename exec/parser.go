@@ -90,8 +90,27 @@ type parser struct {
 	tokens       []token
 	index        int
 	source       string
+	line         int
+	lineStart    int
+	nextLine     int
 	maxDepth     int // 0 = unlimited
 	variableUses []variableUse
+}
+
+// location visits tokens in source order, before descending into children.
+// Both parsers normalize line endings before tokenizing.
+func (p *parser) location(offset int) core.Location {
+	for offset >= p.nextLine {
+		p.line++
+		p.lineStart = p.nextLine
+		end := strings.IndexByte(p.source[p.lineStart:], '\n')
+		if end < 0 {
+			p.nextLine = len(p.source) + 1
+		} else {
+			p.nextLine = p.lineStart + end + 1
+		}
+	}
+	return core.Location{Line: p.line, Column: offset - p.lineStart + 1}
 }
 
 // parseDocument parses a GraphQL source containing one or more operations and
@@ -125,7 +144,7 @@ func parseDocumentNamed(query string, variables map[string]any, operationName st
 // top-level selection set. It returns the operation kind, operation name, and
 // declared variable names.
 func (p *parser) parseOperationHeader() (document, error) {
-	op := document{Kind: operationQuery, Location: locationForOffset(p.source, p.peek().offset)}
+	op := document{Kind: operationQuery, Location: p.location(p.peek().offset)}
 	if p.peek().kind != tokenName {
 		return op, nil
 	}
@@ -185,6 +204,7 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 	if p.peek().kind == tokenSpread {
 		spread := p.next() // ...
 		if p.peek().kind == tokenBraceOpen || p.peek().kind == tokenAt {
+			location := p.location(spread.offset)
 			dirs, err := p.parseDirectives()
 			if err != nil {
 				return selection{}, err
@@ -196,7 +216,7 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 			return selection{
 				Selections: nested,
 				Directives: dirs,
-				Location:   locationForOffset(p.source, spread.offset),
+				Location:   location,
 			}, nil
 		}
 		if p.peek().kind == tokenName && p.peek().value == "on" {
@@ -205,6 +225,7 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 			if typeName.kind != tokenName {
 				return selection{}, newParseError(p.source, typeName.offset, "expected type name after \"on\", got %q", typeName.value)
 			}
+			location := p.location(typeName.offset)
 			dirs, err := p.parseDirectives()
 			if err != nil {
 				return selection{}, err
@@ -217,10 +238,11 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 				InlineFragmentOn: typeName.value,
 				Directives:       dirs,
 				Selections:       nested,
-				Location:         locationForOffset(p.source, typeName.offset),
+				Location:         location,
 			}, nil
 		}
 		fragName := p.next()
+		location := p.location(fragName.offset)
 		if fragName.kind != tokenName {
 			return selection{}, newParseError(p.source, fragName.offset, "expected fragment name, got %q", fragName.value)
 		}
@@ -231,7 +253,7 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 		return selection{
 			FragmentSpread: fragName.value,
 			Directives:     dirs,
-			Location:       locationForOffset(p.source, fragName.offset),
+			Location:       location,
 		}, nil
 	}
 
@@ -241,7 +263,7 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 	}
 
 	fieldName := first.value
-	locOffset := first.offset
+	location := p.location(first.offset)
 	if p.peek().kind == tokenColon {
 		p.next()
 		real := p.next()
@@ -286,7 +308,7 @@ func (p *parser) parseSelection(depth int) (selection, error) {
 		Arguments:  args,
 		Directives: dirs,
 		Selections: nested,
-		Location:   locationForOffset(p.source, locOffset),
+		Location:   location,
 	}, nil
 }
 
@@ -418,7 +440,7 @@ func (p *parser) parseValue() (any, error) {
 		}
 		p.variableUses = append(p.variableUses, variableUse{
 			Name:     name.value,
-			Location: locationForOffset(p.source, current.offset),
+			Location: p.location(current.offset),
 		})
 		return variableRef{Name: name.value}, nil
 	case tokenBraceOpen:
@@ -504,7 +526,7 @@ func (p *parser) parseVariableDefinitions() ([]string, map[string]string, map[st
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		definition := variableDefinition{Location: locationForOffset(p.source, name.offset)}
+		definition := variableDefinition{Location: p.location(name.offset)}
 		if p.peek().kind == tokenEquals {
 			p.next()
 			definition.HasDefault = true
@@ -513,9 +535,19 @@ func (p *parser) parseVariableDefinitions() ([]string, map[string]string, map[st
 				return nil, nil, nil, err
 			}
 		}
-		definition.Directives, err = p.parseDirectives()
-		if err != nil {
-			return nil, nil, nil, err
+		if p.peek().kind == tokenAt {
+			useStart := len(p.variableUses)
+			definition.Directives, err = p.parseDirectives()
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if len(p.variableUses) > useStart {
+				use := p.variableUses[useStart]
+				return nil, nil, nil, parseError{
+					message:   fmt.Sprintf("variable definition directives require constant arguments, found $%s", use.Name),
+					locations: []core.Location{use.Location},
+				}
+			}
 		}
 		variables = append(variables, name.value)
 		variableTypes[name.value] = typeRef

@@ -50,6 +50,27 @@ func TestIncrementalPayloadNullItemsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestIncrementalPayloadFieldPresenceRoundTrip(t *testing.T) {
+	var patch IncrementalPayload
+	for _, input := range []string{
+		`{"path":["user"],"data":null}`,
+		`{"path":["user"],"data":null,"errors":[{"message":"failed"}]}`,
+		`{"path":["items",1],"items":null}`,
+		`{"items":[]}`,
+		`{"items":[],"extensions":{"source":"cache"}}`,
+		`{"data":{"name":"Ada"}}`,
+		`{}`,
+	} {
+		if err := json.Unmarshal([]byte(input), &patch); err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(patch)
+		if err != nil || string(got) != input {
+			t.Errorf("round trip %s = %s, error = %v", input, got, err)
+		}
+	}
+}
+
 func TestIncrementalPayloadCodecErrors(t *testing.T) {
 	for _, raw := range []string{`{`, `{"items":42}`} {
 		var value IncrementalPayload

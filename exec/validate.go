@@ -13,13 +13,21 @@ import (
 // ValidateDocument validates every operation in the executable document.
 // The selected operation is retained in the signature for executor compatibility.
 func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []validationError {
+	return validationOptions{}.validateDocument(s, bundle)
+}
+
+type validationOptions struct {
+	hideSuggestions bool
+}
+
+func (opts validationOptions) validateDocument(s *schema.Schema, bundle documentBundle) []validationError {
 	if s == nil {
 		return nil
 	}
 	var errs []validationError
 	errs = append(errs, validateUniqueOperationNames(bundle)...)
 	errs = append(errs, validateLoneAnonymousOperation(bundle)...)
-	errs = append(errs, validateFragmentDefinitions(s, bundle.fragments)...)
+	errs = append(errs, validateFragmentDefinitions(s, bundle)...)
 	usedFragments := make(map[string]bool)
 	for _, op := range bundle.operations {
 		reachable := usedFragments
@@ -46,7 +54,7 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 		if op.Kind == operationSubscription {
 			errs = append(errs, validateSubscriptionRoot(op, root)...)
 		}
-		errs = append(errs, validateSelections(s, root, op.Selections, bundle.fragments, usedFragments, nil, root.Name(), variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
+		errs = append(errs, opts.validateSelections(s, root, op.Selections, bundle.fragments, usedFragments, nil, root.Name(), variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
 	}
 	for name, fragment := range bundle.fragments {
 		if !usedFragments[name] {
@@ -57,6 +65,9 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 }
 
 func validateUniqueOperationNames(bundle documentBundle) []validationError {
+	if len(bundle.operations) < 2 {
+		return nil
+	}
 	seen := make(map[string]core.Location)
 	var errs []validationError
 	for _, op := range bundle.operations {
@@ -66,10 +77,10 @@ func validateUniqueOperationNames(bundle documentBundle) []validationError {
 		if prev, dup := seen[op.Name]; dup {
 			errs = append(errs,
 				newValidationError(prev, `There can be only one operation named "%s".`, op.Name),
-				newValidationError(core.Location{Line: 1, Column: 1}, `There can be only one operation named "%s".`, op.Name),
+				newValidationError(op.Location, `There can be only one operation named "%s".`, op.Name),
 			)
 		} else {
-			seen[op.Name] = core.Location{Line: 1, Column: 1}
+			seen[op.Name] = op.Location
 		}
 	}
 	return errs
@@ -79,36 +90,34 @@ func validateLoneAnonymousOperation(bundle documentBundle) []validationError {
 	if len(bundle.operations) <= 1 {
 		return nil
 	}
+	var errs []validationError
 	for _, op := range bundle.operations {
 		if op.Name == "" {
-			return []validationError{
-				newValidationError(core.Location{Line: 1, Column: 1},
-					"This anonymous operation must be the only defined operation."),
-			}
+			errs = append(errs, newValidationError(op.Location,
+				"This anonymous operation must be the only defined operation."))
 		}
 	}
-	return nil
+	return errs
 }
 
-func validateFragmentDefinitions(s *schema.Schema, fragments map[string]*fragmentDef) []validationError {
+func validateFragmentDefinitions(s *schema.Schema, bundle documentBundle) []validationError {
 	var errs []validationError
-	for _, fd := range fragments {
-		loc := core.Location{Line: 1, Column: 1}
+	for _, fd := range bundle.fragments {
 		typeValue, ok := s.Types[fd.TypeCondition]
 		if !ok {
-			errs = append(errs, newValidationError(loc,
+			errs = append(errs, newValidationError(locationForOffset(bundle.source, fd.NameOffset),
 				`Unknown type "%s".`, fd.TypeCondition))
 			continue
 		}
 		if !isCompositeType(typeValue) {
-			errs = append(errs, newValidationError(loc,
+			errs = append(errs, newValidationError(locationForOffset(bundle.source, fd.NameOffset),
 				`Fragment "%s" cannot condition on non composite type "%s".`, fd.Name, fd.TypeCondition))
 		}
 	}
 	return errs
 }
 
-func validateSelections(
+func (opts validationOptions) validateSelections(
 	s *schema.Schema,
 	parent schema.Type,
 	selections []selection,
@@ -124,11 +133,11 @@ func validateSelections(
 	for _, sel := range selections {
 		switch {
 		case sel.isFragmentSpread():
-			errs = append(errs, validateFragmentSpread(s, parent, sel, fragments, usedFragments, spreadStack, parentTypeName, variables)...)
+			errs = append(errs, opts.validateFragmentSpread(s, parent, sel, fragments, usedFragments, spreadStack, parentTypeName, variables)...)
 		case sel.isInlineFragment():
-			errs = append(errs, validateInlineFragment(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
+			errs = append(errs, opts.validateInlineFragment(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
 		case sel.isField():
-			errs = append(errs, validateField(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
+			errs = append(errs, opts.validateField(s, parent, sel, fragments, usedFragments, spreadStack, variables)...)
 		default:
 			errs = append(errs, newValidationError(sel.Location, "Invalid selection."))
 		}
@@ -137,7 +146,7 @@ func validateSelections(
 	return errs
 }
 
-func validateFragmentSpread(
+func (opts validationOptions) validateFragmentSpread(
 	s *schema.Schema,
 	parent schema.Type,
 	sel selection,
@@ -173,11 +182,11 @@ func validateFragmentSpread(
 	}
 
 	nextStack := append(append([]string{}, spreadStack...), name)
-	errs = append(errs, validateSelections(s, condType, fd.Selections, fragments, usedFragments, nextStack, fd.TypeCondition, variables)...)
+	errs = append(errs, opts.validateSelections(s, condType, fd.Selections, fragments, usedFragments, nextStack, fd.TypeCondition, variables)...)
 	return errs
 }
 
-func validateInlineFragment(
+func (opts validationOptions) validateInlineFragment(
 	s *schema.Schema,
 	parent schema.Type,
 	sel selection,
@@ -194,7 +203,7 @@ func validateInlineFragment(
 		if parent == nil {
 			return errs
 		}
-		return append(errs, validateSelections(s, parent, sel.Selections, fragments, usedFragments, spreadStack, parent.Name(), variables)...)
+		return append(errs, opts.validateSelections(s, parent, sel.Selections, fragments, usedFragments, spreadStack, parent.Name(), variables)...)
 	}
 
 	typeValue, ok := s.Types[cond]
@@ -211,10 +220,10 @@ func validateInlineFragment(
 			parent.Name(), cond))
 	}
 
-	return append(errs, validateSelections(s, typeValue, sel.Selections, fragments, usedFragments, spreadStack, cond, variables)...)
+	return append(errs, opts.validateSelections(s, typeValue, sel.Selections, fragments, usedFragments, spreadStack, cond, variables)...)
 }
 
-func validateField(
+func (opts validationOptions) validateField(
 	s *schema.Schema,
 	parent schema.Type,
 	sel selection,
@@ -228,7 +237,9 @@ func validateField(
 	}
 
 	var errs []validationError
-	errs = append(errs, validateDirectives(s, sel, "FIELD", variables)...)
+	if len(sel.Directives) > 0 {
+		errs = append(errs, validateDirectives(s, sel, "FIELD", variables)...)
+	}
 
 	fieldName := sel.Name
 	if fieldName == "__typename" {
@@ -246,7 +257,9 @@ func validateField(
 			`Cannot query field "%s" on type "%s".`, fieldName, parent.Name()))
 	}
 
-	errs = append(errs, validateArguments(sel, field, parent.Name(), variables)...)
+	if len(sel.Arguments) > 0 || len(field.Args) > 0 {
+		errs = append(errs, validateArguments(sel, field, parent.Name(), variables)...)
+	}
 
 	fieldType := field.Type
 	if isLeafType(fieldType) {
@@ -259,14 +272,19 @@ func validateField(
 	}
 
 	if len(sel.Selections) == 0 {
-		errs = append(errs, newValidationError(sel.Location,
-			`Field "%s" of type "%s" must have a selection of subfields. Did you mean "%s { ... }"?`,
-			sel.responseKey(), typeString(fieldType), sel.responseKey()))
-		return errs
+		name := sel.responseKey()
+		typ := typeString(fieldType)
+		var message string
+		if opts.hideSuggestions {
+			message = `Field "` + name + `" of type "` + typ + `" must have a selection of subfields.`
+		} else {
+			message = `Field "` + name + `" of type "` + typ + `" must have a selection of subfields. Did you mean "` + name + ` { ... }"?`
+		}
+		return append(errs, validationError{message: message, locations: []core.Location{sel.Location}})
 	}
 
 	childParent := innerNamedType(fieldType)
-	errs = append(errs, validateSelections(s, childParent, sel.Selections, fragments, usedFragments, spreadStack, typeString(fieldType), variables)...)
+	errs = append(errs, opts.validateSelections(s, childParent, sel.Selections, fragments, usedFragments, spreadStack, typeString(fieldType), variables)...)
 	return errs
 }
 
@@ -289,7 +307,7 @@ func validateArguments(sel selection, field *schema.Field, parentType string, va
 			continue
 		}
 		errs = append(errs, validateVariablePositions(arg.Type, sel.Arguments[argName], arg.DefaultValue, sel.Location, variables)...)
-		errs = append(errs, validateInputValue(arg.Type, sel.Arguments[argName], sel.Location, argName)...)
+		errs = append(errs, validateInputValue(arg.Type, sel.Arguments[argName], sel.Location)...)
 	}
 
 	for _, arg := range field.Args {
@@ -330,7 +348,7 @@ func validateVariables(op document, fragments map[string]*fragmentDef, reachable
 	}
 	for name, used := range declared {
 		if !used {
-			errs = append(errs, newValidationError(op.Location, `Variable "$%s" is never used in operation "%s".`, name, op.Name))
+			errs = append(errs, newValidationError(op.VariableDefinitions[name].Location, `Variable "$%s" is never used in operation "%s".`, name, op.Name))
 		}
 	}
 	return errs
@@ -450,7 +468,7 @@ func validateDirectiveArguments(loc core.Location, d directive) []validationErro
 			}
 		}
 		if raw, ok := directiveArgumentValue(d.Args, "initialCount"); ok {
-			if _, ok := raw.(int); !ok {
+			if n, ok := raw.(int); !ok || !inGraphQLIntRange(int64(n)) {
 				return []validationError{newValidationError(loc, `Argument "initialCount" on directive "@stream" must be Int.`)}
 			}
 		}
@@ -466,12 +484,15 @@ func validateVariableDefinitions(s *schema.Schema, op document) []validationErro
 		return nil
 	}
 	var errs []validationError
-	seen := make(map[string]int, len(op.Variables))
-	for _, name := range op.Variables {
-		seen[name]++
-		if seen[name] == 2 {
-			errs = append(errs, newValidationError(core.Location{Line: 1, Column: 1},
-				`There can be only one variable named "$%s".`, name))
+	// The parser records every declaration in order and one definition per name.
+	if len(op.Variables) > len(op.VariableDefinitions) {
+		seen := make(map[string]int, len(op.VariableDefinitions))
+		for _, name := range op.Variables {
+			seen[name]++
+			if seen[name] == 2 {
+				errs = append(errs, newValidationError(op.VariableDefinitions[name].Location,
+					`There can be only one variable named "$%s".`, name))
+			}
 		}
 	}
 	for _, name := range op.Variables {
@@ -482,15 +503,16 @@ func validateVariableDefinitions(s *schema.Schema, op document) []validationErro
 		}
 		t, ok := s.Types[base]
 		if !ok {
-			errs = append(errs, newValidationError(core.Location{Line: 1, Column: 1}, `Unknown type "%s".`, base))
+			errs = append(errs, newValidationError(op.VariableDefinitions[name].Location, `Unknown type "%s".`, base))
 			continue
 		}
 		if !isInputType(t) {
-			errs = append(errs, newValidationError(core.Location{Line: 1, Column: 1},
+			errs = append(errs, newValidationError(op.VariableDefinitions[name].Location,
 				`Variable "$%s" cannot be non-input type "%s".`, name, typeRef))
+			continue
 		}
-		if definition := op.VariableDefinitions[name]; definition.HasDefault && isInputType(t) {
-			errs = append(errs, validateInputValue(variableTypeFromReference(s, typeRef), definition.DefaultValue, definition.Location, name)...)
+		if definition := op.VariableDefinitions[name]; definition.HasDefault {
+			errs = append(errs, validateInputValue(variableTypeFromReference(s, typeRef), definition.DefaultValue, definition.Location)...)
 		}
 	}
 	return errs
@@ -559,7 +581,7 @@ func deferStreamLabels(dirs []directive) []string {
 // validateInputValue checks a literal (non-variable) argument or input value
 // against its expected schema type, covering null-in-non-null, scalar/enum
 // representation, list shape, and input-object field rules.
-func validateInputValue(t schema.Type, value any, loc core.Location, label string) []validationError {
+func validateInputValue(t schema.Type, value any, loc core.Location) []validationError {
 	if _, ok := value.(variableRef); ok {
 		return nil // variable position compatibility is checked separately
 	}
@@ -569,19 +591,19 @@ func validateInputValue(t schema.Type, value any, loc core.Location, label strin
 			return []validationError{newValidationError(loc,
 				`Expected value of type "%s", found null.`, typed.Name())}
 		}
-		return validateInputValue(typed.OfType, value, loc, label)
+		return validateInputValue(typed.OfType, value, loc)
 	case *schema.List:
 		if value == nil {
 			return nil
 		}
 		if list, ok := value.([]any); ok {
 			var errs []validationError
-			for i, item := range list {
-				errs = append(errs, validateInputValue(typed.OfType, item, loc, fmt.Sprintf("%s[%d]", label, i))...)
+			for _, item := range list {
+				errs = append(errs, validateInputValue(typed.OfType, item, loc)...)
 			}
 			return errs
 		}
-		return validateInputValue(typed.OfType, value, loc, label)
+		return validateInputValue(typed.OfType, value, loc)
 	case *schema.InputObject:
 		if value == nil {
 			return nil
@@ -645,7 +667,7 @@ func validateInputObjectValue(io *schema.InputObject, value any, loc core.Locati
 			}
 			continue
 		}
-		errs = append(errs, validateInputValue(field.Type, raw, loc, name)...)
+		errs = append(errs, validateInputValue(field.Type, raw, loc)...)
 	}
 
 	if io.IsOneOf && len(obj) != 1 {
@@ -659,11 +681,19 @@ func validateInputObjectValue(io *schema.InputObject, value any, loc core.Locati
 func validateScalarLiteral(typeName string, value any, loc core.Location) []validationError {
 	switch typeName {
 	case "Int":
-		switch value.(type) {
-		case int, int64:
-			return nil
+		var n int64
+		switch v := value.(type) {
+		case int:
+			n = int64(v)
+		case int64:
+			n = v
+		default:
+			return []validationError{newValidationError(loc, `Int cannot represent non-integer value: %v.`, value)}
 		}
-		return []validationError{newValidationError(loc, `Int cannot represent non-integer value: %v.`, value)}
+		if !inGraphQLIntRange(n) {
+			return []validationError{newValidationError(loc, `Int cannot represent non 32-bit signed integer value: %d.`, n)}
+		}
+		return nil
 	case "Float":
 		switch value.(type) {
 		case int, int64, float64:
