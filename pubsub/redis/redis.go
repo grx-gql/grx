@@ -63,15 +63,14 @@ type PubSub struct {
 	buffer int
 
 	mu     sync.Mutex
-	closed bool
-	subs   map[uint64]*subscription
-	nextID atomic.Uint64
+	closed atomic.Bool
+	subs   map[*subscription]struct{}
 }
 
 type subscription struct {
 	ps     *goredis.PubSub
 	cancel context.CancelFunc
-	done   chan struct{}
+	ready  chan struct{}
 }
 
 // New constructs a [PubSub] from cfg. It returns an error when cfg is
@@ -87,18 +86,15 @@ func New(cfg Config) (*PubSub, error) {
 		client: cfg.Client,
 		prefix: cfg.Prefix,
 		buffer: cfg.Buffer,
-		subs:   map[uint64]*subscription{},
+		subs:   make(map[*subscription]struct{}),
 	}, nil
 }
 
 // Publish sends payload to the Redis channel for topic.
 func (p *PubSub) Publish(ctx context.Context, topic string, payload []byte) error {
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
+	if p.closed.Load() {
 		return pubsub.ErrClosed
 	}
-	p.mu.Unlock()
 
 	if err := p.client.Publish(ctx, p.channel(topic), payload).Err(); err != nil {
 		return fmt.Errorf("redis pubsub: publish %q: %w", topic, err)
@@ -109,51 +105,69 @@ func (p *PubSub) Publish(ctx context.Context, topic string, payload []byte) erro
 // Subscribe creates a Redis subscription on topic and forwards matching
 // messages to the returned channel.
 func (p *PubSub) Subscribe(ctx context.Context, topic string) (<-chan pubsub.Message, error) {
+	if p.closed.Load() {
+		return nil, pubsub.ErrClosed
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return nil, pubsub.ErrClosed
-	}
-	p.mu.Unlock()
-
-	channel := p.channel(topic)
-	rps := p.client.Subscribe(ctx, channel)
-
-	if _, err := rps.Receive(ctx); err != nil {
-		_ = rps.Close()
+	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("redis pubsub: subscribe %q: %w", topic, err)
 	}
 
+	// Track setup too. Close must be able to cancel a pending acknowledgement.
 	subCtx, cancel := context.WithCancel(ctx)
-	id := p.nextID.Add(1)
-	sub := &subscription{ps: rps, cancel: cancel, done: make(chan struct{})}
-
+	sub := &subscription{cancel: cancel}
 	p.mu.Lock()
-	if p.closed {
+	if p.closed.Load() {
 		p.mu.Unlock()
 		cancel()
-		_ = rps.Close()
 		return nil, pubsub.ErrClosed
 	}
-	p.subs[id] = sub
+	p.subs[sub] = struct{}{}
 	p.mu.Unlock()
 
+	sub.ps = p.client.Subscribe(subCtx, p.channel(topic))
+	sub.ready = make(chan struct{})
 	out := make(chan pubsub.Message, p.buffer)
-	go p.forward(subCtx, id, sub, topic, out)
+	go p.forward(subCtx, sub, topic, out)
+	_, err := sub.ps.Receive(subCtx)
+	if cause := subCtx.Err(); cause != nil {
+		err = cause
+	}
+	if closed := p.closed.Load(); closed || err != nil {
+		cancel()
+		// Before ready, the worker can only close out. Wait for cleanup.
+		<-out
+		if closed {
+			return nil, pubsub.ErrClosed
+		}
+		return nil, fmt.Errorf("redis pubsub: subscribe %q: %w", topic, err)
+	}
+	close(sub.ready)
 	return out, nil
 }
 
-func (p *PubSub) forward(ctx context.Context, id uint64, sub *subscription, topic string, out chan pubsub.Message) {
-	defer p.cleanup(id, sub, out)
+func (p *PubSub) forward(ctx context.Context, sub *subscription, topic string, out chan pubsub.Message) {
+	defer close(out)
+	defer p.remove(sub)
+	defer sub.ps.Close()
 
+	// During setup, closing the connection interrupts a blocked Receive.
+	// Channel must not read from that connection until Receive has finished.
+	done := ctx.Done()
+	select {
+	case <-done:
+		return
+	case <-sub.ready:
+		if ctx.Err() != nil {
+			return
+		}
+	}
 	source := sub.ps.Channel()
 	for {
 		select {
-		case <-ctx.Done():
+		case <-done:
 			return
 		case raw, ok := <-source:
 			if !ok {
@@ -162,7 +176,7 @@ func (p *PubSub) forward(ctx context.Context, id uint64, sub *subscription, topi
 			msg := pubsub.Message{Topic: topic, Payload: []byte(raw.Payload)}
 			select {
 			case out <- msg:
-			case <-ctx.Done():
+			case <-done:
 				return
 			default:
 			}
@@ -170,38 +184,24 @@ func (p *PubSub) forward(ctx context.Context, id uint64, sub *subscription, topi
 	}
 }
 
-func (p *PubSub) cleanup(id uint64, sub *subscription, out chan pubsub.Message) {
-	select {
-	case <-sub.done:
-		return
-	default:
-	}
-	close(sub.done)
-
+func (p *PubSub) remove(sub *subscription) {
 	p.mu.Lock()
-	delete(p.subs, id)
+	delete(p.subs, sub)
 	p.mu.Unlock()
-
-	_ = sub.ps.Close()
-	close(out)
+	sub.cancel()
 }
 
 // Close cancels every active subscription and rejects further calls.
 func (p *PubSub) Close() error {
-	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
+	if p.closed.Swap(true) {
 		return nil
 	}
-	p.closed = true
-	pending := make([]*subscription, 0, len(p.subs))
-	for _, s := range p.subs {
-		pending = append(pending, s)
-	}
-	p.subs = map[uint64]*subscription{}
+	p.mu.Lock()
+	pending := p.subs
+	p.subs = nil
 	p.mu.Unlock()
 
-	for _, s := range pending {
+	for s := range pending {
 		s.cancel()
 	}
 	return nil
