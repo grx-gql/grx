@@ -817,21 +817,46 @@ func (e *Executor) notifyExecution(ctx context.Context, req core.Request) error 
 }
 
 func (e *Executor) notifyError(ctx context.Context, err error) {
-	for _, hook := range e.Plugins {
-		callErrorHook(ctx, hook, err)
+	if len(e.Plugins) != 0 {
+		notifyErrorObservers(e.Plugins, ctx, err)
+	}
+}
+
+// One recovery boundary covers the whole list in the common case. If an
+// observer panics, guard the remaining callbacks independently.
+func notifyErrorObservers(hooks []plugins.Plugin, ctx context.Context, err error) {
+	var index int
+	defer func() {
+		if index == len(hooks) {
+			return
+		}
+		if rec := recover(); rec != nil {
+			logObserverPanic(ctx, hooks[index], rec)
+			for _, hook := range hooks[index+1:] {
+				callErrorHook(ctx, hook, err)
+			}
+		}
+	}()
+	for _, hook := range hooks {
+		hook.Error(ctx, err)
+		index++
 	}
 }
 
 func callErrorHook(ctx context.Context, hook plugins.Plugin, err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			// Calling notifyError here would invoke the failing observer again.
-			slog.LogAttrs(ctx, slog.LevelError, "GraphQL error observer panicked",
-				slog.String("plugin", fmt.Sprintf("%T", hook)),
-				slog.String("panic_type", fmt.Sprintf("%T", rec)))
+			logObserverPanic(ctx, hook, rec)
 		}
 	}()
 	hook.Error(ctx, err)
+}
+
+func logObserverPanic(ctx context.Context, hook plugins.Plugin, rec any) {
+	// Logging directly avoids notifying the failing plugin a second time.
+	slog.LogAttrs(ctx, slog.LevelError, "GraphQL error observer panicked",
+		slog.String("plugin", fmt.Sprintf("%T", hook)),
+		slog.String("panic_type", fmt.Sprintf("%T", rec)))
 }
 
 func (e *Executor) validateDocumentSecurity(ctx context.Context, req core.Request, doc document) error {
