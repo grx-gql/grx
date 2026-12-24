@@ -215,7 +215,11 @@ func (b *Builder) registerScalars(configs []ScalarConfig) error {
 		}
 		if parse := config.ParseLiteral; parse != nil {
 			scalar.ParseLiteral = func(input Literal) (any, error) {
-				return scalar.normalizeInput(parse(input))
+				value, err := parse(input)
+				if err != nil || value == nil {
+					return value, err
+				}
+				return scalar.inputValue(value)
 			}
 		}
 		b.types[config.Name] = scalar

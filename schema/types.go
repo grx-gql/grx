@@ -84,10 +84,7 @@ func (s *Scalar) Parse(value any) (any, error) {
 	if s.parseFn == nil {
 		return value, nil
 	}
-	return s.normalizeInput(s.parseFn(value))
-}
-
-func (s *Scalar) normalizeInput(parsed any, err error) (any, error) {
+	parsed, err := s.parseFn(value)
 	if err != nil || parsed == nil {
 		return parsed, err
 	}
