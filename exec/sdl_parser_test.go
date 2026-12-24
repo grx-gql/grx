@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -741,6 +742,22 @@ func BenchmarkParseSDLListDefault(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := ParseSDL(doc); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkParseSDLFieldDefaults(b *testing.B) {
+	var doc strings.Builder
+	doc.WriteString("type Query {\n")
+	for i := range 60 {
+		fmt.Fprintf(&doc, "f%d(n:Int=2, s:String=\"ok\"): String\n", i)
+	}
+	doc.WriteString("}")
+	source := doc.String()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ParseSDL(source); err != nil {
 			b.Fatal(err)
 		}
 	}

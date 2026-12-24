@@ -581,6 +581,11 @@ func (p *sdlParser) parseSDLArgDefs() ([]sdlArgDef, error) {
 			return nil, err
 		}
 
+		// Once another argument is visible, reserve space for it without
+		// overallocating the common single-argument case.
+		if len(args) == 0 && p.peek().kind != tokenParenClose {
+			args = make([]sdlArgDef, 0, 2)
+		}
 		args = append(args, sdlArgDef{name: nameTok.value, description: desc, typeRef: typeRef, defaultValue: defaultVal, hasDefault: hasDefault, directives: dirs})
 	}
 	p.next() // consume )
@@ -964,7 +969,8 @@ func populateInputFields(inputObj *schema.InputObject, def sdlDef, types map[str
 
 func buildFieldArgs(args []sdlArgDef, types map[string]schema.Type) ([]schema.InputValue, error) {
 	result := make([]schema.InputValue, 0, len(args))
-	for _, a := range args {
+	for i := range args {
+		a := &args[i]
 		argType, err := a.typeRef.resolve(types)
 		if err != nil {
 			return nil, err
@@ -1029,7 +1035,7 @@ func sdlDefaultValue(t schema.Type, value any) any {
 	return resolveValueVariableRef(value)
 }
 
-func validateSDLDefault(arg sdlArgDef, types map[string]schema.Type) error {
+func validateSDLDefault(arg *sdlArgDef, types map[string]schema.Type) error {
 	if !arg.hasDefault {
 		return nil
 	}
@@ -1061,7 +1067,8 @@ func validateSDLTypeRefs(defs []sdlDef, types map[string]schema.Type) error {
 		}
 	}
 	for _, def := range defs {
-		for _, a := range def.args {
+		for i := range def.args {
+			a := &def.args[i]
 			checkRef(a.typeRef)
 			if err := validateSDLDefault(a, types); err != nil {
 				return fmt.Errorf("directive @%s: %w", def.name, err)
@@ -1069,7 +1076,8 @@ func validateSDLTypeRefs(defs []sdlDef, types map[string]schema.Type) error {
 		}
 		for _, f := range def.fields {
 			checkRef(f.typeRef)
-			for _, a := range f.args {
+			for i := range f.args {
+				a := &f.args[i]
 				checkRef(a.typeRef)
 				if err := validateSDLDefault(a, types); err != nil {
 					return fmt.Errorf("%s.%s: %w", def.name, f.name, err)
