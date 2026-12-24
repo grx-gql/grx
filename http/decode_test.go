@@ -417,3 +417,59 @@ func TestParsePostGraphQLJSONInvalidBatchItem(t *testing.T) {
 		t.Fatal("expected invalid batch item")
 	}
 }
+
+func TestMultipartPersistedQueryUploads(t *testing.T) {
+	const query = "query Inspect($file: Upload!) { inspect(file: $file) }"
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(query)))
+	operation := fmt.Sprintf(`{"operationName":"Inspect","variables":{"file":null},"extensions":{"persistedQuery":{"version":1,"sha256Hash":%q}}}`, hash)
+	tr := New(Config{PersistedQueries: map[string]string{hash: query}})
+	for _, tc := range []struct {
+		operations, path string
+		index            int
+	}{
+		{operation, "variables.file", 0},
+		{"[" + operation + "]", "0.variables.file", 0},
+		{`[{"query":"{hello}"},` + operation + "]", "1.variables.file", 1},
+	} {
+		req := multipartRequest(t, tc.operations, `{"0":["`+tc.path+`"]}`, map[string]string{"0": "abc"})
+		decoded, err := decodeGraphQLHTTP(req, tr.config)
+		if err != nil {
+			t.Errorf("%s: %v", tc.path, err)
+			continue
+		}
+		if decoded.batch != (tc.operations[0] == '[') || len(decoded.bodies) != tc.index+1 {
+			t.Fatalf("unexpected batch: %+v", decoded)
+		}
+		body := decoded.bodies[tc.index]
+		file, ok := body.Variables["file"].(*core.Upload)
+		if body.Query != query || body.OperationName != "Inspect" || !ok || file.Size != 3 {
+			t.Fatalf("%s: unexpected operation %+v", tc.path, body)
+		}
+	}
+}
+
+func TestMultipartPersistedQueryCache(t *testing.T) {
+	const query = "{hello}"
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(query)))
+	ext := fmt.Sprintf(`"extensions":{"persistedQuery":{"version":1,"sha256Hash":%q}}`, hash)
+	lookup := "{" + ext + "}"
+	register := fmt.Sprintf(`{"query":%q,%s}`, query, ext)
+	tr := New(Config{APQCacheSize: 1})
+	ex := &seqExecutor{}
+	for _, tc := range []struct {
+		operations, fileMap string
+		status, calls       int
+		want                string
+	}{
+		{register, `{"missing":["variables.file"]}`, http.StatusBadRequest, 0, "missing file part"},
+		{lookup, "{}", http.StatusBadRequest, 0, "PERSISTED_QUERY_NOT_FOUND"},
+		{"[" + register + "," + lookup + "]", "{}", http.StatusOK, 2, `"step":2`},
+		{lookup, "{}", http.StatusOK, 3, `"step":3`},
+	} {
+		rec := httptest.NewRecorder()
+		tr.Serve(rec, multipartRequest(t, tc.operations, tc.fileMap, nil), ex)
+		if rec.Code != tc.status || ex.step != tc.calls || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Errorf("status %d, calls %d: %s", rec.Code, ex.step, rec.Body.String())
+		}
+	}
+}
