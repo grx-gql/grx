@@ -1,5 +1,7 @@
 package core
 
+import "maps"
+
 // LocationProvider is implemented by errors tied to a position in the
 // GraphQL document. Per GraphQL spec Section 7, such errors include a
 // locations entry in the response.
@@ -61,13 +63,16 @@ func NewFieldError(message string, path []any, location Location) Error {
 
 // AttachRequestIDExtension adds requestId to res.Extensions when id is
 // non-empty, per the GraphQL spec optional top-level extensions entry.
+// It leaves the input response's extensions map untouched.
 func AttachRequestIDExtension(res Response, id string) Response {
 	if id == "" {
 		return res
 	}
-	if res.Extensions == nil {
-		res.Extensions = map[string]any{}
+	extensions := make(map[string]any, len(res.Extensions)+1)
+	if len(res.Extensions) != 0 {
+		maps.Copy(extensions, res.Extensions)
 	}
-	res.Extensions["requestId"] = id
+	extensions["requestId"] = id
+	res.Extensions = extensions
 	return res
 }

@@ -70,6 +70,19 @@ func TestCoreErrorHelpers(t *testing.T) {
 	}
 }
 
+func TestAttachRequestIDIsolatesExtensions(t *testing.T) {
+	base := Response{Extensions: map[string]any{"requestId": "base", "cost": 42}}
+	first := AttachRequestIDExtension(base, "first")
+	second := AttachRequestIDExtension(base, "second")
+	if base.Extensions["requestId"] != "base" || first.Extensions["requestId"] != "first" || second.Extensions["requestId"] != "second" {
+		t.Fatalf("request IDs shared across responses: base=%v first=%v second=%v", base.Extensions, first.Extensions, second.Extensions)
+	}
+	delete(first.Extensions, "cost")
+	if base.Extensions["cost"] != 42 || second.Extensions["cost"] != 42 {
+		t.Fatal("other extensions were lost or shared")
+	}
+}
+
 type coverageLocationErr struct{}
 
 func (coverageLocationErr) Error() string { return "bad location" }

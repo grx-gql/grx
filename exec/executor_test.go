@@ -1169,7 +1169,7 @@ func TestExecutorPluginAndSecurityHelpers(t *testing.T) {
 		t.Fatalf("trusted document: %v", err)
 	}
 	responseHook := &hookPlugin{errAt: "response"}
-	if res := (&Executor{Plugins: []plugins.Plugin{responseHook}}).sendResponse(context.Background(), core.Response{Data: "ok"}); len(res.Errors) == 0 {
+	if res := (&Executor{Plugins: []plugins.Plugin{responseHook}}).sendResponse(context.Background(), core.Response{Data: "ok"}, nil); len(res.Errors) == 0 {
 		t.Fatal("expected response hook error")
 	}
 }

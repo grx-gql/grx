@@ -261,7 +261,7 @@ func (e *Executor) ExecuteIncrementalStream(ctx context.Context, req core.Reques
 
 	hasNext := len(collector.work) > 0
 	initial.HasNext = &hasNext
-	initial = e.sendResponse(ctx, initial)
+	initial = e.sendResponse(ctx, initial, nil)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
