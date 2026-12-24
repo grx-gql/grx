@@ -7,7 +7,7 @@ Use this guide when a query needs conditional or incremental execution, or
 when schema metadata must appear in introspection. Start with the supported
 built-ins before designing a custom directive system.
 
-Introspection’s **`__schema.directives`** list is fixed to **seven** built-ins (**[`exec/introspection.go`](https://github.com/grx-gql/grx/blob/main/exec/introspection.go)**). Executable directives are enforced while flattening selections; schema directives surface through reflection, **`schema.ScalarConfig`**, or **`exec.ParseSDL`**.
+The `__schema.directives` list includes built-ins and custom declarations parsed by `exec.ParseSDL`. GRX evaluates executable directives during selection and uses schema directives as metadata.
 
 <Callout type="info" title="Executable directives beyond this list">
 
@@ -27,7 +27,7 @@ Arbitrary **`directive @example on FIELD` declarations** that attach custom sema
 | **`include`** | Executable | **`FIELD`**, **`FRAGMENT_SPREAD`**, **`INLINE_FRAGMENT`** | **`if: Boolean!`** |
 | **`defer`** | Executable (incremental delivery) | **`FIELD`**, **`FRAGMENT_SPREAD`**, **`INLINE_FRAGMENT`** (repeatable) | **`if`:** **`Boolean`** = **`true`**, **`label`:** **`String`** |
 | **`stream`** | Executable (incremental delivery; list-valued fields only) | **`FIELD`** (repeatable) | **`if`:** **`Boolean`** = **`true`**, **`label`:** **`String`**, **`initialCount`:** **`Int`** = **`0`** |
-| **`deprecated`** | Schema | **`FIELD_DEFINITION`**, **`ARGUMENT_DEFINITION`**, **`INPUT_FIELD_DEFINITION`**, **`ENUM_VALUE`** | **`reason`:** **`String`** = **`No longer supported`** |
+| **`deprecated`** | Schema | **`FIELD_DEFINITION`**, **`ARGUMENT_DEFINITION`**, **`INPUT_FIELD_DEFINITION`**, **`ENUM_VALUE`**, **`DIRECTIVE_DEFINITION`** | **`reason`:** **`String!`** = **`No longer supported`** |
 | **`specifiedBy`** | Schema | **`SCALAR`** | **`url`:** **`String!`** |
 | **`oneOf`** | Schema | **`INPUT_OBJECT`** (**not** repeatable) | *(none)* |
 
@@ -70,6 +70,20 @@ Treat **`@skip(false)`** / **`@include(true)`** as no-ops; combine both on the s
 Regression-style coverage: **[incremental_delivery_test.go](https://github.com/grx-gql/grx/blob/main/incremental_delivery_test.go)** (**multipart round-trips against **`grx.NewServer`**).
 
 ---
+
+## Annotations on directive definitions
+
+GRX supports the [GraphQL.js v17.0.0 SDL syntax](https://github.com/graphql/graphql-js/tree/c7e494ad58d9aaef49a9174d886b1f322311d77f) for metadata on directive declarations. Place annotations after the argument list and before `repeatable` or `on`.
+
+```graphql
+directive @owner(team: String!) on DIRECTIVE_DEFINITION
+directive @audit(level: Int = 1) @owner(team: "platform") repeatable on FIELD
+extend directive @audit @deprecated(reason: "Use @trace")
+```
+
+`exec.ParseSDL` validates constant arguments and checks repeatability across the declaration and its extensions. `schema.PrintSDL` prints the combined annotations. Go callers can inspect `schema.DirectiveDefinition.Directives` and should use keyed struct literals when constructing definitions.
+
+Introspection exposes `DIRECTIVE_DEFINITION` as a location. Use `__schema { directives(includeDeprecated: true) { name isDeprecated deprecationReason } }` to include deprecated directives. Other annotations stay in SDL and the Go schema. They have no execution behavior.
 
 ## Schema directives **`@deprecated`**
 

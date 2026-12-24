@@ -27,6 +27,7 @@ func writeDirectiveDefinitions(b *strings.Builder, definitions map[string]*Direc
 			}
 			b.WriteByte(')')
 		}
+		writeAppliedDirectives(b, definition.Directives, definitions)
 		if definition.IsRepeatable {
 			b.WriteString(" repeatable")
 		}

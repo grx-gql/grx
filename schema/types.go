@@ -51,6 +51,7 @@ type DirectiveDefinition struct {
 	Locations    []string
 	Args         []InputValue
 	IsRepeatable bool
+	Directives   []AppliedDirective
 }
 
 // Scalar represents a GraphQL scalar type such as String, Int, Float,
