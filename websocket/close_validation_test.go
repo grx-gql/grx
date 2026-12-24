@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestRoadmapAuditRejectsMalformedCloseFrame(t *testing.T) {
@@ -82,4 +83,23 @@ func TestSendCloseReason(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzCloseReasonPrefix(f *testing.F) {
+	for _, s := range []string{"abc", "a\xff", "\xc0\x81", "é\xc2X", "🙂\uFFFD", strings.Repeat("λ", 64)} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, reason string) {
+		end := 0
+		for end < len(reason) && end < 123 {
+			r, n := utf8.DecodeRuneInString(reason[end:])
+			if (r == utf8.RuneError && n == 1) || end+n > 123 {
+				break
+			}
+			end += n
+		}
+		if got := sanitizeReason(reason); got != reason[:end] {
+			t.Fatalf("got %q, want %q", got, reason[:end])
+		}
+	})
 }

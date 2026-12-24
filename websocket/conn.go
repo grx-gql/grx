@@ -483,30 +483,56 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 	return nil
 }
 
-// RFC 6455 §5.5 reserves two of the 125 control payload bytes for the
-// status code. Keep the longest valid UTF-8 prefix within the remaining space.
+// A control frame carries up to 125 bytes plus its two-byte header.
+var closeFrames = sync.Pool{New: func() any { return new([127]byte) }}
+
+// Leave two payload bytes for the status code. Stop on an invalid sequence
+// or a code point split by the control frame limit.
 func sanitizeReason(reason string) string {
-	const limit = 123
-	if len(reason) > limit {
-		reason = reason[:limit]
-		// Avoid a second scan when the byte limit splits a character.
-		start := limit - 1
-		for start > 0 && !utf8.RuneStart(reason[start]) {
-			start--
-		}
-		if !utf8.FullRuneInString(reason[start:]) {
-			reason = reason[:start]
-		}
-	}
-	if utf8.ValidString(reason) {
+	reason = reason[:min(123, len(reason))]
+	if len(reason) > 8 && reason[0] < utf8.RuneSelf && utf8.ValidString(reason) {
 		return reason
 	}
 	for i := 0; i < len(reason); {
-		r, size := utf8.DecodeRuneInString(reason[i:])
-		if r == utf8.RuneError && size == 1 {
+		c := reason[i]
+		switch {
+		case c < utf8.RuneSelf:
+			i++
+		case c < 0xc2:
+			return reason[:i]
+		case c < 0xe0:
+			if i+1 >= len(reason) || reason[i+1]&0xc0 != 0x80 {
+				return reason[:i]
+			}
+			i += 2
+		case c < 0xf0:
+			if i+2 >= len(reason) {
+				return reason[:i]
+			}
+			// Check both continuation bytes together.
+			if binary.BigEndian.Uint16([]byte(reason[i+1:i+3]))&0xc0c0 != 0x8080 {
+				return reason[:i]
+			}
+			// Exclude overlong sequences and UTF-16 surrogates.
+			if c == 0xe0 && reason[i+1] < 0xa0 || c == 0xed && reason[i+1] >= 0xa0 {
+				return reason[:i]
+			}
+			i += 3
+		case c <= 0xf4:
+			if i+3 >= len(reason) {
+				return reason[:i]
+			}
+			if binary.BigEndian.Uint32([]byte(reason[i:i+4]))&0x00c0c0c0 != 0x00808080 {
+				return reason[:i]
+			}
+			// Four-byte encodings cover U+10000 through U+10FFFF.
+			if c == 0xf0 && reason[i+1] < 0x90 || c == 0xf4 && reason[i+1] >= 0x90 {
+				return reason[:i]
+			}
+			i += 4
+		default:
 			return reason[:i]
 		}
-		i += size
 	}
 	return reason
 }
@@ -515,11 +541,31 @@ func sanitizeReason(reason string) string {
 // marks the connection as closed for further writes. The reason is limited
 // to a valid UTF-8 prefix of at most 123 bytes.
 func (c *Conn) SendClose(code uint16, reason string) {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.isClosed() {
+		return
+	}
+	c.markClosed()
+	if c.writeTimeout > 0 {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
+		defer c.conn.SetWriteDeadline(time.Time{})
+	}
+
+	// Server control frames are unmasked and always have a two-byte header.
+	// Build header and payload together so closing needs only one write.
 	reason = sanitizeReason(reason)
-	body := make([]byte, 2+len(reason))
-	binary.BigEndian.PutUint16(body, code)
-	copy(body[2:], reason)
-	_ = c.writeFrame(OpcodeClose, body)
+	buf := closeFrames.Get().(*[127]byte)
+	frame := buf[:4+len(reason)]
+	frame[0] = 0x80 | OpcodeClose
+	frame[1] = byte(2 + len(reason))
+	binary.BigEndian.PutUint16(frame[2:], code)
+	copy(frame[4:], reason)
+	_, err := c.conn.Write(frame)
+	closeFrames.Put(buf)
+	if err != nil {
+		_ = c.failWrite(err)
+	}
 }
 
 func (c *Conn) markClosed() {
