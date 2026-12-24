@@ -947,7 +947,7 @@ func populateInputFields(inputObj *schema.InputObject, def sdlDef, types map[str
 		schemaField := &schema.Field{Name: f.name, Description: f.description, Type: fieldType, Directives: appliedSDLDirectives(f.directives)}
 		// Default value stored in args[0] for input fields (see parseInputFieldDefs).
 		if len(f.args) > 0 && f.args[0].hasDefault {
-			schemaField.DefaultValue = resolveValueVariableRef(f.args[0].defaultValue)
+			schemaField.DefaultValue = sdlDefaultValue(fieldType, f.args[0].defaultValue)
 		}
 		for _, d := range f.directives {
 			if d.Name == "deprecated" {
@@ -971,7 +971,7 @@ func buildFieldArgs(args []sdlArgDef, types map[string]schema.Type) ([]schema.In
 		}
 		iv := schema.InputValue{Name: a.name, Description: a.description, Type: argType}
 		if a.hasDefault {
-			iv.DefaultValue = resolveValueVariableRef(a.defaultValue)
+			iv.DefaultValue = sdlDefaultValue(argType, a.defaultValue)
 		}
 		for _, d := range a.directives {
 			iv.Directives = append(iv.Directives, schema.AppliedDirective{Name: d.Name, Args: d.Args})
@@ -1018,6 +1018,17 @@ func stringArg(args map[string]any, key string) (string, bool) {
 	return s, ok
 }
 
+// SDL constants are owned by the parser. Valid built-in scalar defaults,
+// including lists, contain no enum literals that need converting to strings.
+// Keep the original literal for validation after all types have been populated.
+func sdlDefaultValue(t schema.Type, value any) any {
+	switch innerNamedType(t).Name() {
+	case "Int", "Float", "Boolean", "String", "ID":
+		return value
+	}
+	return resolveValueVariableRef(value)
+}
+
 func validateSDLDefault(arg sdlArgDef, types map[string]schema.Type) error {
 	if !arg.hasDefault {
 		return nil
@@ -1026,7 +1037,7 @@ func validateSDLDefault(arg sdlArgDef, types map[string]schema.Type) error {
 	if err != nil {
 		return err
 	}
-	if errs := validateInputValue(t, arg.defaultValue, core.Location{}, arg.name); len(errs) != 0 {
+	if errs := validateInputValue(t, arg.defaultValue, core.Location{}); len(errs) != 0 {
 		return fmt.Errorf("invalid default for %s: %w", arg.name, errs[0])
 	}
 	return nil

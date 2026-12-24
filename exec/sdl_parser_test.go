@@ -516,6 +516,8 @@ func TestComplexSDLParsingBranches(t *testing.T) {
 func TestParseSDLRejectsInvalidDefaults(t *testing.T) {
 	for _, doc := range []string{
 		`type Query { f(n: Int = "oops"): Int }`,
+		`type Query { f(n: [Int] = [1,2147483648]): Int }`,
+		`type Query { f(n: [[String]] = [["ok"],[ENUM]]): Int }`,
 		`directive @page(n: Int! = null) on FIELD`,
 		`input Filter { n: [Int!] = [1, null] }`,
 		`type Query { f(n: Filter = {size: false}): Int } input Filter { size: Float }`,
@@ -731,5 +733,15 @@ func TestParseSDLFailureMatrixBranches(t *testing.T) {
 	}
 	if _, err := ParseSDL("\"unclosed"); err == nil {
 		t.Fatal("expected lex/parse failure for dangling string literal")
+	}
+}
+
+func BenchmarkParseSDLListDefault(b *testing.B) {
+	doc := "type Query { f(n: [Int] = [" + strings.Repeat("1,", 99) + "1]): Int }"
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ParseSDL(doc); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
