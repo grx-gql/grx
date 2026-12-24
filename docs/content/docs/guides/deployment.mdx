@@ -86,7 +86,7 @@ Use **`HTTP_ADDR=:4000`** (or **`127.0.0.1:4000`** behind a sidecar-only mesh) c
 
 ## Graceful shutdown
 
-`http.ListenAndServe` exits hard on **`SIGINT`**. Prefer [`http.Server.Shutdown`](https://pkg.go.dev/net/http#Server.Shutdown) so in-flight GraphQL requests and draining WebSockets get a bounded window:
+[`http.Server.Shutdown`](https://pkg.go.dev/net/http#Server.Shutdown) waits for active HTTP requests. Upgraded WebSockets stay open until their transport closes them. If you serve subscriptions over WebSocket, keep the transport you register with grx and call both shutdown methods with the same deadline.
 
 ```go
 package main
@@ -104,11 +104,14 @@ import (
 	"example.com/hello-grx/graph"
 
 	"github.com/grx-gql/grx"
+	"github.com/grx-gql/grx/websocket"
 )
 
 func main() {
+	ws := websocket.New(websocket.Config{WriteTimeout: 10 * time.Second})
 	srv, err := grx.NewServer(
 		grx.WithSchema(graph.Schema()),
+		grx.WithTransports(ws),
 		grx.WithPlaygroundPath(""), // production: disable playground
 	)
 	if err != nil {
@@ -138,13 +141,19 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+
+	wsDone := make(chan error, 1)
+	go func() { wsDone <- ws.Shutdown(ctx) }()
 	if err := httpSrv.Shutdown(ctx); err != nil {
-		log.Printf("shutdown: %v", err)
+		log.Printf("HTTP shutdown failed %v", err)
+	}
+	if err := <-wsDone; err != nil {
+		log.Printf("WebSocket shutdown failed %v", err)
 	}
 }
 ```
 
-Tune the shutdown timeout to match your slowest resolver or WebSocket policy.
+Wait for both calls before exiting so WebSocket clients can receive close code `1001` (Going Away). HTTP-only services can omit the WebSocket transport and its shutdown call.
 
 ---
 
