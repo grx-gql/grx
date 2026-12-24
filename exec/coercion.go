@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -24,13 +25,19 @@ func coerceBuiltInScalar(typeName string, value any) (any, error) {
 	case "Float":
 		return coerceFloatOutput(value)
 	case "Boolean":
-		if typed, ok := value.(bool); ok {
-			return typed, nil
+		if _, ok := value.(bool); ok {
+			return value, nil
+		}
+		if raw.Kind() == reflect.Bool {
+			return raw.Bool(), nil
 		}
 		return nil, fmt.Errorf("cannot serialize %T as Boolean", value)
 	case "String":
-		if typed, ok := value.(string); ok {
-			return typed, nil
+		if _, ok := value.(string); ok {
+			return value, nil
+		}
+		if raw.Kind() == reflect.String {
+			return raw.String(), nil
 		}
 		return nil, fmt.Errorf("cannot serialize %T as String", value)
 	case "ID":
@@ -49,13 +56,20 @@ func coerceBuiltInScalarOutput(value any) (any, error) {
 	}
 }
 
+func coerceInt64Output(value int64) (any, error) {
+	if value < math.MinInt32 || value > math.MaxInt32 {
+		return nil, fmt.Errorf("integer overflow")
+	}
+	return int(value), nil
+}
+
 func coerceIntOutput(value any) (any, error) {
 	switch typed := value.(type) {
 	case int:
 		if typed < math.MinInt32 || typed > math.MaxInt32 {
 			return nil, fmt.Errorf("integer overflow")
 		}
-		return typed, nil
+		return value, nil
 	case int8:
 		return int(typed), nil
 	case int16:
@@ -63,10 +77,7 @@ func coerceIntOutput(value any) (any, error) {
 	case int32:
 		return int(typed), nil
 	case int64:
-		if typed < math.MinInt32 || typed > math.MaxInt32 {
-			return nil, fmt.Errorf("integer overflow")
-		}
-		return int(typed), nil
+		return coerceInt64Output(typed)
 	case uint, uint8, uint16, uint32, uint64:
 		raw := reflect.ValueOf(value).Uint()
 		if raw > uint64(math.MaxInt32) {
@@ -74,32 +85,51 @@ func coerceIntOutput(value any) (any, error) {
 		}
 		return int(raw), nil
 	default:
+		if raw := reflect.ValueOf(value); raw.CanInt() {
+			return coerceInt64Output(raw.Int())
+		}
 		return nil, fmt.Errorf("cannot serialize %T as Int", value)
 	}
+}
+
+var errNonFiniteFloat = errors.New("Float value must be finite")
+
+func isFiniteFloat(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+func widenFloat32(value float32) (any, error) {
+	if !isFiniteFloat(float64(value)) {
+		return nil, errNonFiniteFloat
+	}
+	return float64(value), nil
 }
 
 func coerceFloatOutput(value any) (any, error) {
 	switch typed := value.(type) {
 	case float32:
-		return float64(typed), nil
+		return widenFloat32(typed)
 	case float64:
-		if math.IsNaN(typed) || math.IsInf(typed, 0) {
-			return nil, fmt.Errorf("Float value must be finite")
+		if !isFiniteFloat(typed) {
+			return nil, errNonFiniteFloat
 		}
-		return typed, nil
+		return value, nil
 	case int, int8, int16, int32, int64:
 		return float64(reflect.ValueOf(value).Int()), nil
 	case uint, uint8, uint16, uint32, uint64:
 		return float64(reflect.ValueOf(value).Uint()), nil
 	default:
+		if raw := reflect.ValueOf(value); raw.CanFloat() {
+			return coerceFloatOutput(raw.Float())
+		}
 		return nil, fmt.Errorf("cannot serialize %T as Float", value)
 	}
 }
 
 func coerceIDOutput(value any) (any, error) {
-	switch typed := value.(type) {
+	switch value.(type) {
 	case string:
-		return typed, nil
+		return value, nil
 	case int, int8, int16, int32, int64:
 		return fmt.Sprint(reflect.ValueOf(value).Int()), nil
 	case uint, uint8, uint16, uint32, uint64:

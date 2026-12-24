@@ -38,13 +38,12 @@ var pathArenaPool = sync.Pool{
 
 func withPathArena(ctx context.Context) context.Context {
 	a := pathArenaPool.Get().(*pathArena)
-	a.buf = a.buf[:0]
-	a.collector = nil
-	a.batch = nil
-	a.resolverCache = nil
-	a.parallelCache = nil
-	a.apollo = nil
 	return context.WithValue(ctx, pathArenaCtxKey{}, a)
+}
+
+func (a *pathArena) reset() {
+	clear(a.buf)
+	*a = pathArena{buf: a.buf[:0]}
 }
 
 func recyclePathArena(ctx context.Context) {
@@ -52,10 +51,7 @@ func recyclePathArena(ctx context.Context) {
 	if !ok {
 		return
 	}
-	// Do not retain parsed documents or request variables in the pool.
-	a.selectionPlans = selectionPlanCache{}
-	a.batch = nil
-	a.parallelCache = nil
+	a.reset()
 	pathArenaPool.Put(a)
 }
 
@@ -88,7 +84,9 @@ func extendAppendedPath(a *pathArena, path []any, seg any) []any {
 		return a.buf[:need]
 	}
 
-	a.buf = a.buf[:need]
+	// Keep the deepest length so reset clears every used slot, even when
+	// a shallow sibling finishes last.
+	a.buf = a.buf[:max(len(a.buf), need)]
 
 	if len(path) == 0 {
 		a.buf[0] = seg

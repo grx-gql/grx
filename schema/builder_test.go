@@ -440,6 +440,30 @@ func TestBuilderResolverCoercesArgumentShapes(t *testing.T) {
 	}
 }
 
+func TestNumericDefaultBounds(t *testing.T) {
+	b := &Builder{}
+	for _, tc := range []struct {
+		target  reflect.Type
+		valid   string
+		invalid string
+	}{
+		{reflect.TypeFor[int8](), "127", "128"},
+		{reflect.TypeFor[*int16](), "-32768", "-32769"},
+		{reflect.TypeFor[int64](), "2147483647", "2147483648"},
+		{reflect.TypeFor[int](), "-2147483648", "-2147483649"},
+		{reflect.TypeFor[float32](), "3.4e38", "3.5e38"},
+		{reflect.TypeFor[float64](), "1.5", "NaN"},
+		{reflect.TypeFor[float64](), "0", "+Inf"},
+	} {
+		if _, err := b.parseDefaultValue(tc.target, tc.valid); err != nil {
+			t.Errorf("%v default %s: %v", tc.target, tc.valid, err)
+		}
+		if got, err := b.parseDefaultValue(tc.target, tc.invalid); err == nil {
+			t.Errorf("%v accepted default %s as %v", tc.target, tc.invalid, got)
+		}
+	}
+}
+
 func TestBuilderInternalHelperBranches(t *testing.T) {
 	b, err := newBuilder(Config{
 		Scalars: []ScalarConfig{{
@@ -567,6 +591,34 @@ func (builderShapeQuery) Value(ctx context.Context, args struct {
 		return &coverUser{ID: "nil"}, nil
 	}
 	return &coverUser{ID: args.Input.Term}, nil
+}
+
+type arrayQuery struct{}
+
+func (arrayQuery) Pair(args struct{ Values [2]int }) [2]int {
+	return args.Values
+}
+
+func TestBuilderArrayArguments(t *testing.T) {
+	s, err := Build(Config{Query: arrayQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := s.Query.Fields["pair"].Resolver
+	pair := func(values []any) (any, error) {
+		return resolve(t.Context(), ResolveParams{Args: map[string]any{"values": values}})
+	}
+	if got, err := pair([]any{3, 7}); err != nil || got != [2]int{3, 7} {
+		t.Fatalf("pair = %v, %v", got, err)
+	}
+	for _, values := range [][]any{{}, {1}, {1, 2, 3}} {
+		if _, err := pair(values); err == nil || !strings.Contains(err.Error(), `argument "values": expected 2 items`) {
+			t.Fatalf("pair(%v) error = %v", values, err)
+		}
+	}
+	if _, err := pair([]any{1, "bad"}); err == nil {
+		t.Fatal("expected invalid array element error")
+	}
 }
 
 func TestBuilderSetValueAndTypeConflictBranches(t *testing.T) {

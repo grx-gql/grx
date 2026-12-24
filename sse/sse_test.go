@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -338,6 +339,62 @@ func TestServeReturns500WhenStreamingUnsupported(t *testing.T) {
 	}
 }
 
+type failingStreamWriter struct {
+	*httptest.ResponseRecorder
+	writeErr        error
+	failFlush       int
+	writes, flushes int
+}
+
+func (w *failingStreamWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.failFlush != 0 {
+		return w.ResponseRecorder.Write(p)
+	}
+	return len(p) - 1, w.writeErr
+}
+
+func (w *failingStreamWriter) FlushError() error {
+	w.flushes++
+	if w.flushes == w.failFlush {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func TestServeStopsAfterStreamFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                               string
+		writeErr                           error
+		failFlush, wantWrites, wantFlushes int
+	}{
+		{"write failure", io.ErrClosedPipe, 0, 1, 1},
+		{"short write", nil, 0, 1, 1},
+		{"header flush", nil, 1, 0, 1},
+		{"event flush", nil, 2, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &failingStreamWriter{ResponseRecorder: httptest.NewRecorder(), writeErr: tc.writeErr, failFlush: tc.failFlush}
+			executor := &signalHoldExecutor{out: make(chan core.Response, 2), started: make(chan struct{})}
+			executor.out <- core.Response{Data: "first"}
+			executor.out <- core.Response{Data: "second"}
+			close(executor.out)
+			req := sseRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query":"subscription { x }"}`))
+			New().Serve(w, req, executor)
+			if w.writes != tc.wantWrites || w.flushes != tc.wantFlushes || len(executor.out) != 2-tc.wantWrites {
+				t.Fatalf("writes=%d flushes=%d remaining=%d", w.writes, w.flushes, len(executor.out))
+			}
+			if tc.failFlush == 1 {
+				if executor.ctx != nil {
+					t.Fatal("subscribed after the initial flush failed")
+				}
+			} else if executor.ctx.Err() != context.Canceled {
+				t.Fatal("subscription context still active after disconnect")
+			}
+		})
+	}
+}
+
 type nonFlusherResponseWriter struct {
 	header http.Header
 	status int
@@ -381,6 +438,7 @@ func TestServeEnforcesMaxActiveSubscriptions(t *testing.T) {
 }
 
 type signalHoldExecutor struct {
+	ctx     context.Context
 	out     chan core.Response
 	started chan struct{}
 }
@@ -393,7 +451,8 @@ func (signalHoldExecutor) OperationKind(core.Request) (core.OperationKind, error
 	return core.OperationSubscription, nil
 }
 
-func (e *signalHoldExecutor) Subscribe(context.Context, core.Request) (<-chan core.Response, error) {
+func (e *signalHoldExecutor) Subscribe(ctx context.Context, _ core.Request) (<-chan core.Response, error) {
+	e.ctx = ctx
 	close(e.started)
 	return e.out, nil
 }
@@ -424,12 +483,12 @@ func TestLimitHelpersAndVariableBytesBranches(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader("123456"))
 	req.ContentLength = 6
-	if err := limitRequestSize(rec, req, 4); err == nil {
+	if err := limitPostSize(rec, req, 4); err == nil {
 		t.Fatal("expected content length limit error")
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/graphql?query=12345", nil)
-	if err := limitRequestSize(rec, req, 4); err == nil {
+	if _, err := readRequest(req, Config{MaxRequestBytes: 4}); err == nil {
 		t.Fatal("expected GET query size error")
 	}
 
@@ -454,6 +513,16 @@ func TestLimitHelpersAndVariableBytesBranches(t *testing.T) {
 	}
 	if err := validateVariableBytes(map[string]any{"x": "ok"}, 0); err != nil {
 		t.Fatalf("disabled variable byte limit: %v", err)
+	}
+}
+
+func TestWriteEventKeepsEscapedNewlinesInOneFrame(t *testing.T) {
+	rec := httptest.NewRecorder()
+	if err := writeEvent(rec, "next", "first\r\nsecond"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.Body.String(); got != "event: next\ndata: \"first\\r\\nsecond\"\n\n" {
+		t.Fatalf("unexpected frame %q", got)
 	}
 }
 
@@ -498,25 +567,25 @@ func TestApplyServerLimitsBranches(t *testing.T) {
 func TestLimitRequestSizeBranches(t *testing.T) {
 	rec := httptest.NewRecorder()
 
-	if err := limitRequestSize(rec, httptest.NewRequest(http.MethodGet, "/?query=x", nil), 0); err != nil {
+	if err := limitPostSize(rec, httptest.NewRequest(http.MethodGet, "/?query=x", nil), 0); err != nil {
 		t.Fatalf("disabled: %v", err)
 	}
 
 	big := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 50)))
-	if err := limitRequestSize(rec, big, 10); err == nil {
+	if err := limitPostSize(rec, big, 10); err == nil {
 		t.Fatal("expected POST over-limit error")
 	}
 	small := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("hi"))
-	if err := limitRequestSize(rec, small, 1024); err != nil {
+	if err := limitPostSize(rec, small, 1024); err != nil {
 		t.Fatalf("POST under limit: %v", err)
 	}
 
 	getBig := httptest.NewRequest(http.MethodGet, "/?query="+strings.Repeat("q", 50), nil)
-	if err := limitRequestSize(rec, getBig, 10); err == nil {
+	if _, err := readRequest(getBig, Config{MaxRequestBytes: 10}); err == nil {
 		t.Fatal("expected GET over-limit error")
 	}
 	getSmall := httptest.NewRequest(http.MethodGet, "/?query=x", nil)
-	if err := limitRequestSize(rec, getSmall, 1024); err != nil {
+	if _, err := readRequest(getSmall, Config{MaxRequestBytes: 1024}); err != nil {
 		t.Fatalf("GET under limit: %v", err)
 	}
 }
@@ -548,5 +617,64 @@ func TestRequestBodyTooLarge(t *testing.T) {
 	}
 	if requestBodyTooLarge(errors.New("some other error")) {
 		t.Fatal("unrelated error must be false")
+	}
+}
+
+func TestStreamQueryMatchesRequestDecoder(t *testing.T) {
+	for _, raw := range []string{
+		"query=subscription+%7Bx%7D&operationName=X&variables=%7B%7D&extensions=%7B%7D",
+		"query=first&query=ignored", "%71uery=encoded", "query=hello%26world",
+		"query=%zz&query=valid", "query=bad;value&query=valid", "extra=x&query=x",
+		"query=x&variables=bad", "query=x&extensions=bad", "query=",
+	} {
+		r := sseRequest(http.MethodGet, "/?"+raw, nil)
+		want, wantErr := core.DecodeGraphQLRequest(r)
+		for _, limit := range []int64{0, 1024} {
+			got, err := readRequest(r, Config{MaxRequestBytes: limit})
+			if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(err, wantErr) {
+				t.Errorf("%s limit %d: got %#v, %v, want %#v, %v", raw, limit, got, err, want, wantErr)
+			}
+		}
+	}
+}
+
+func TestStreamBodyDecoding(t *testing.T) {
+	const query = `{"query":"subscription{x}"}`
+	for _, size := range []int64{int64(len(query)), -1, 5000} {
+		r := sseRequest(http.MethodPost, "/", io.MultiReader(strings.NewReader(query[:3]), strings.NewReader(query[3:])))
+		r.ContentLength = size
+		if got, err := readRequest(r, Config{}); err != nil || got.Query != "subscription{x}" {
+			t.Fatalf("size %d: %#v, %v", size, got, err)
+		}
+	}
+	r := sseRequest(http.MethodPost, "/", strings.NewReader(query+" {}"))
+	if got, err := readRequest(r, Config{}); err != nil || got.Query != "subscription{x}" {
+		t.Fatalf("first value: %#v, %v", got, err)
+	}
+	r = sseRequest(http.MethodPost, "/", strings.NewReader(query))
+	r.Body = http.MaxBytesReader(httptest.NewRecorder(), r.Body, 3)
+	if _, err := readRequest(r, Config{}); !requestBodyTooLarge(err) {
+		t.Fatalf("read error: %v", err)
+	}
+}
+
+func BenchmarkStreamEvents(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{{"empty", 0}, {"one", 1}, {"many", 32}} {
+		b.Run(tc.name, func(b *testing.B) {
+			r := httptest.NewRequest(http.MethodGet, "/graphql?query=subscription%7Bx%7D", nil)
+			t := New()
+			b.ReportAllocs()
+			for b.Loop() {
+				e := &signalHoldExecutor{out: make(chan core.Response, tc.count), started: make(chan struct{})}
+				for range tc.count {
+					e.out <- core.Response{Data: "x"}
+				}
+				close(e.out)
+				t.Serve(httptest.NewRecorder(), r, e)
+			}
+		})
 	}
 }
