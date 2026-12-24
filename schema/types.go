@@ -86,14 +86,30 @@ func (s *Scalar) Parse(value any) (any, error) {
 	if err != nil || parsed == nil {
 		return parsed, err
 	}
+	return s.inputValue(parsed)
+}
+
+func (s *Scalar) inputValue(parsed any) (any, error) {
+	if reflect.TypeOf(parsed) == s.inputGoType {
+		return parsed, nil
+	}
 	raw := reflect.ValueOf(parsed)
+	if raw.Kind() == reflect.String && s.inputGoType.Kind() == reflect.String || fitsScalarArray(raw, s.inputGoType) {
+		return raw.Convert(s.inputGoType).Interface(), nil
+	}
 	if raw.Type().AssignableTo(s.inputGoType) {
 		return parsed, nil
 	}
-	if !raw.Type().ConvertibleTo(s.inputGoType) {
+	if !raw.CanConvert(s.inputGoType) {
 		return nil, fmt.Errorf("scalar %s parser returned %T, cannot assign to %s", s.TypeName, parsed, s.inputGoType)
 	}
 	return raw.Convert(s.inputGoType).Interface(), nil
+}
+
+// Slice-to-array conversions require identical element types and enough elements.
+func fitsScalarArray(v reflect.Value, target reflect.Type) bool {
+	return v.Kind() == reflect.Slice && target.Kind() == reflect.Array &&
+		v.Len() >= target.Len() && v.Type().Elem() == target.Elem()
 }
 
 // Serialize converts a Go scalar value into a GraphQL response value.
@@ -150,7 +166,7 @@ type Enum struct {
 	Description string
 	Values      []EnumValue
 	valueByName map[string]any
-	nameByValue map[string]string
+	nameByValue map[any]string
 	Directives  []AppliedDirective
 }
 
@@ -182,12 +198,19 @@ func (e *Enum) Parse(input any) (any, error) {
 
 // Serialize converts a Go enum value into its GraphQL enum name.
 func (e *Enum) Serialize(value any) (any, error) {
-	key := enumValueKey(value)
-	name, ok := e.nameByValue[key]
-	if !ok {
-		return nil, fmt.Errorf("invalid enum %s value %v", e.TypeName, value)
+	for {
+		if name, ok := e.nameByValue[enumValueKey(value)]; ok {
+			return name, nil
+		}
+		ptr := reflect.ValueOf(value)
+		if ptr.Kind() != reflect.Pointer {
+			return nil, fmt.Errorf("invalid enum %s value %v", e.TypeName, value)
+		}
+		if ptr.IsNil() {
+			return nil, nil
+		}
+		value = ptr.Elem().Interface()
 	}
-	return name, nil
 }
 
 // Resolver is the function the executor invokes to produce the value of
@@ -346,8 +369,23 @@ type Schema struct {
 	DirectiveDefinitions map[string]*DirectiveDefinition
 }
 
-func enumValueKey(value any) string {
-	return fmt.Sprintf("%T:%#v", value, value)
+// Keep formatted keys distinct from registered string values.
+type formattedEnumKey string
+
+func enumValueKey(value any) any {
+	raw := reflect.ValueOf(value)
+	kind := raw.Kind()
+	if kind == reflect.Pointer {
+		kind = raw.Type().Elem().Kind()
+	}
+	switch kind {
+	case reflect.String, reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return value
+	default:
+		return formattedEnumKey(fmt.Sprintf("%T:%#v", value, value))
+	}
 }
 
 func resolvePossibleType(typeName string, possibleTypes []*Object, value any) (*Object, error) {

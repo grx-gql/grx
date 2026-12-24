@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/grx-gql/grx/core"
 )
 
 func TestParseDocumentAnonymousQuery(t *testing.T) {
@@ -810,6 +812,40 @@ var benchmarkQuery = `query GetUser($id: ID!) {
 		}
 	}
 }`
+
+func BenchmarkParseWideSelection(b *testing.B) {
+	query := "{\n" + strings.Repeat("  user { id name }\n", 128) + "}"
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := parseDocument(query, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestNestedSelectionLocations(t *testing.T) {
+	query := "query Q($id: ID!) {\r\n  me: user(id: $id) {\r    ... on User {\n      name\n    }\n    ...Fields\n  }\n}\nfragment Fields on User { id }"
+	bundle, err := parseDocumentBundle(query, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := bundle.operations[0]
+	field := op.Selections[0]
+	inline := field.Selections[0]
+	got := []core.Location{
+		op.Location, op.VariableDefinitions["id"].Location, field.Location,
+		op.VariableUses[0].Location, inline.Location, inline.Selections[0].Location,
+		field.Selections[1].Location, bundle.fragments["Fields"].Selections[0].Location,
+	}
+	want := []core.Location{
+		{Line: 1, Column: 1}, {Line: 1, Column: 10}, {Line: 2, Column: 3},
+		{Line: 2, Column: 16}, {Line: 3, Column: 12}, {Line: 4, Column: 7},
+		{Line: 6, Column: 8}, {Line: 9, Column: 27},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("locations = %v, want %v", got, want)
+	}
+}
 
 func BenchmarkParseDocument(b *testing.B) {
 	vars := map[string]any{"id": "user_42"}

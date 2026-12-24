@@ -293,3 +293,35 @@ func TestMemoryPublishConcurrentCloseDoesNotPanic(t *testing.T) {
 		}
 	}
 }
+
+func TestMemorySubscribeAfterCancellation(t *testing.T) {
+	bus := New()
+	t.Cleanup(func() { _ = bus.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	expired, stop := context.WithDeadline(context.Background(), time.Unix(0, 0))
+	defer stop()
+	for _, ended := range []context.Context{ctx, expired} {
+		ch, err := bus.Subscribe(ended, "topic")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bus.Publish(context.Background(), "topic", []byte("late")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case msg, open := <-ch:
+			if open {
+				t.Errorf("%v subscription received %q", ended.Err(), msg.Payload)
+			}
+		default:
+			t.Errorf("%v subscription still open", ended.Err())
+		}
+	}
+	if err := bus.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := bus.Subscribe(ctx, "topic"); ch != nil || !errors.Is(err, pubsub.ErrClosed) {
+		t.Fatalf("closed bus returned %v, %v", ch, err)
+	}
+}

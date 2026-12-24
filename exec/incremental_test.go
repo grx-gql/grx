@@ -8,6 +8,45 @@ import (
 	"github.com/grx-gql/grx/schema"
 )
 
+type streamListResult struct {
+	Required *[]int `gql:"required,nonNull"`
+	Optional *[]int
+	Empty    []int `gql:"empty,nonNull"`
+}
+
+type streamListQuery struct{}
+
+func (streamListQuery) Lists() streamListResult {
+	return streamListResult{}
+}
+
+func TestStreamListNullability(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: streamListQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil)
+	req := core.Request{Query: `{ lists { required @stream } }`}
+	initial, patches := e.ExecuteIncremental(t.Context(), req)
+	if len(initial.Errors) != 1 || responseObject(t, initial.Data)["lists"] != nil || len(patches) != 0 {
+		t.Fatalf("required list: initial = %#v, patches = %v", initial, patches)
+	}
+	path := initial.Errors[0].Path
+	if len(path) != 2 || path[0] != "lists" || path[1] != "required" {
+		t.Fatalf("error path = %v", path)
+	}
+	req.Query = `{ lists { optional @stream empty @stream } }`
+	initial, patches = e.ExecuteIncremental(t.Context(), req)
+	if len(initial.Errors) != 0 || len(patches) != 0 {
+		t.Fatalf("optional list: initial = %#v, patches = %v", initial, patches)
+	}
+	lists := responseObject(t, responseObject(t, initial.Data)["lists"])
+	empty, ok := lists["empty"].([]any)
+	if optional, exists := lists["optional"]; !exists || optional != nil || !ok || empty == nil || len(empty) != 0 {
+		t.Fatalf("lists = %#v", lists)
+	}
+}
+
 func TestIncrementalDirectiveDetectionBranches(t *testing.T) {
 	fragments := map[string]*fragmentDef{
 		"A": {Name: "A", Selections: []selection{{FragmentSpread: "B"}}},
@@ -22,6 +61,39 @@ func TestIncrementalDirectiveDetectionBranches(t *testing.T) {
 	}
 	if !selectionsUseIncremental([]selection{{Selections: []selection{{Directives: []directive{{Name: "defer", Args: map[string]any{"if": true}}}}}}}, nil, map[string]bool{}) {
 		t.Fatal("nested defer directive should use incremental")
+	}
+}
+
+func TestIncrementalDetectionHonorsSkipAndInclude(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: incrementalQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil, WithDocumentCache(4))
+	const conditional = `query Q($show: Boolean! = false) {
+		...Friends @include(if:$show)
+	}
+	fragment Friends on Query { friends @stream { id } }`
+	for _, tc := range []struct {
+		query     string
+		variables map[string]any
+		active    bool
+	}{
+		{`{ friends @stream @skip(if:true) { id } }`, nil, false},
+		{`{ ... on Query @include(if:false) @defer { user { id } } }`, nil, false},
+		{`{ user @skip(if:true) { ... @defer { id } } }`, nil, false},
+		{conditional, nil, false},
+		{conditional, map[string]any{"show": true}, true},
+		{`{ ...F @skip(if:true) ...F } fragment F on Query { friends @stream { id } }`, nil, true},
+	} {
+		req := core.Request{Query: tc.query, Variables: tc.variables}
+		initial, patches := e.ExecuteIncremental(t.Context(), req)
+		if len(initial.Errors) != 0 || (len(patches) > 0) != tc.active {
+			t.Fatalf("query %s: errors = %v, patches = %d", tc.query, initial.Errors, len(patches))
+		}
+		if got := e.HasIncrementalDirectives(req); got != tc.active {
+			t.Errorf("query %s: incremental = %t, want %t", tc.query, got, tc.active)
+		}
 	}
 }
 

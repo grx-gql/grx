@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/grx-gql/grx/core"
 	"github.com/grx-gql/grx/schema"
 )
 
@@ -513,7 +514,6 @@ func (p *sdlParser) parseInputFieldDefs() ([]sdlFieldDef, error) {
 			// Reuse the executable parser's const-value parser via a temp parser.
 			ep := &parser{tokens: p.tokens, index: p.index, source: p.source}
 			defaultVal, err = ep.parseConstValue()
-			defaultVal = resolveValueVariableRef(defaultVal)
 			if err != nil {
 				return nil, err
 			}
@@ -531,7 +531,7 @@ func (p *sdlParser) parseInputFieldDefs() ([]sdlFieldDef, error) {
 			directives:  dirs,
 			args: func() []sdlArgDef {
 				if hasDefault {
-					return []sdlArgDef{{defaultValue: defaultVal, hasDefault: true}}
+					return []sdlArgDef{{name: nameTok.value, typeRef: typeRef, defaultValue: defaultVal, hasDefault: true}}
 				}
 				return nil
 			}(),
@@ -570,7 +570,6 @@ func (p *sdlParser) parseSDLArgDefs() ([]sdlArgDef, error) {
 			p.next()
 			ep := &parser{tokens: p.tokens, index: p.index, source: p.source}
 			defaultVal, err = ep.parseConstValue()
-			defaultVal = resolveValueVariableRef(defaultVal)
 			if err != nil {
 				return nil, err
 			}
@@ -582,6 +581,11 @@ func (p *sdlParser) parseSDLArgDefs() ([]sdlArgDef, error) {
 			return nil, err
 		}
 
+		// Once another argument is visible, reserve space for it without
+		// overallocating the common single-argument case.
+		if len(args) == 0 && p.peek().kind != tokenParenClose {
+			args = make([]sdlArgDef, 0, 2)
+		}
 		args = append(args, sdlArgDef{name: nameTok.value, description: desc, typeRef: typeRef, defaultValue: defaultVal, hasDefault: hasDefault, directives: dirs})
 	}
 	p.next() // consume )
@@ -861,7 +865,7 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 		}
 	}
 
-	// Validate all type references are resolved (only non-builtin).
+	// Defaults can refer to input objects and enums completed by later definitions.
 	if err := validateSDLTypeRefs(defs, types); err != nil {
 		return nil, err
 	}
@@ -950,7 +954,7 @@ func populateInputFields(inputObj *schema.InputObject, def sdlDef, types map[str
 		schemaField := &schema.Field{Name: f.name, Description: f.description, Type: fieldType, Directives: appliedSDLDirectives(f.directives)}
 		// Default value stored in args[0] for input fields (see parseInputFieldDefs).
 		if len(f.args) > 0 && f.args[0].hasDefault {
-			schemaField.DefaultValue = f.args[0].defaultValue
+			schemaField.DefaultValue = sdlDefaultValue(fieldType, f.args[0].defaultValue)
 		}
 		for _, d := range f.directives {
 			if d.Name == "deprecated" {
@@ -967,14 +971,15 @@ func populateInputFields(inputObj *schema.InputObject, def sdlDef, types map[str
 
 func buildFieldArgs(args []sdlArgDef, types map[string]schema.Type) ([]schema.InputValue, error) {
 	result := make([]schema.InputValue, 0, len(args))
-	for _, a := range args {
+	for i := range args {
+		a := &args[i]
 		argType, err := a.typeRef.resolve(types)
 		if err != nil {
 			return nil, err
 		}
 		iv := schema.InputValue{Name: a.name, Description: a.description, Type: argType}
 		if a.hasDefault {
-			iv.DefaultValue = a.defaultValue
+			iv.DefaultValue = sdlDefaultValue(argType, a.defaultValue)
 		}
 		for _, d := range a.directives {
 			iv.Directives = append(iv.Directives, schema.AppliedDirective{Name: d.Name, Args: d.Args})
@@ -1021,7 +1026,32 @@ func stringArg(args map[string]any, key string) (string, bool) {
 	return s, ok
 }
 
-// validateSDLTypeRefs checks that every referenced type name exists.
+// SDL constants are owned by the parser. Valid built-in scalar defaults,
+// including lists, contain no enum literals that need converting to strings.
+// Keep the original literal for validation after all types have been populated.
+func sdlDefaultValue(t schema.Type, value any) any {
+	switch innerNamedType(t).Name() {
+	case "Int", "Float", "Boolean", "String", "ID":
+		return value
+	}
+	return resolveValueVariableRef(value)
+}
+
+func validateSDLDefault(arg *sdlArgDef, types map[string]schema.Type) error {
+	if !arg.hasDefault {
+		return nil
+	}
+	t, err := arg.typeRef.resolve(types)
+	if err != nil {
+		return err
+	}
+	if errs := validateInputValue(t, arg.defaultValue, core.Location{}); len(errs) != 0 {
+		return fmt.Errorf("invalid default for %s: %w", arg.name, errs[0])
+	}
+	return nil
+}
+
+// validateSDLTypeRefs checks resolved type names and default literals.
 func validateSDLTypeRefs(defs []sdlDef, types map[string]schema.Type) error {
 	// Collect all names that appear as type references.
 	var missing []string
@@ -1039,22 +1069,21 @@ func validateSDLTypeRefs(defs []sdlDef, types map[string]schema.Type) error {
 		}
 	}
 	for _, def := range defs {
-		for _, a := range def.args {
+		for i := range def.args {
+			a := &def.args[i]
 			checkRef(a.typeRef)
+			if err := validateSDLDefault(a, types); err != nil {
+				return fmt.Errorf("directive @%s: %w", def.name, err)
+			}
 		}
 		for _, f := range def.fields {
-			if def.kind == "directive" {
-				checkRef(f.typeRef)
-			} else {
-				checkRef(f.typeRef)
-			}
-			for _, a := range f.args {
-				// parseInputFieldDefs encodes scalar defaults inside placeholder arg rows
-				// that omit a real type reference; only validate shaped arguments.
-				if a.typeRef.name == "" {
-					continue
-				}
+			checkRef(f.typeRef)
+			for i := range f.args {
+				a := &f.args[i]
 				checkRef(a.typeRef)
+				if err := validateSDLDefault(a, types); err != nil {
+					return fmt.Errorf("%s.%s: %w", def.name, f.name, err)
+				}
 			}
 		}
 	}

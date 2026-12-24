@@ -16,7 +16,7 @@ func validateDefinedDirectiveArguments(loc core.Location, d directive, definitio
 			errs = append(errs, newValidationError(loc, `Unknown argument "%s" on directive "@%s".`, name, d.Name))
 			continue
 		}
-		errs = append(errs, validateInputValue(arg.Type, value, loc, name)...)
+		errs = append(errs, validateInputValue(arg.Type, value, loc)...)
 		errs = append(errs, validateVariablePositions(arg.Type, value, arg.DefaultValue, loc, variables)...)
 	}
 	for _, arg := range definition.Args {
