@@ -51,7 +51,7 @@ func writeIncrementalPayload(buf *bytes.Buffer, p IncrementalPayload) error {
 	if p.ItemsNull {
 		writeIncrementalFieldPrefix(buf, start, `"items":`)
 		buf.WriteString("null")
-	} else if len(p.Items) > 0 {
+	} else if p.Items != nil {
 		writeIncrementalFieldPrefix(buf, start, `"items":`)
 		if err := writeIncrementalJSONArray(buf, p.Items); err != nil {
 			return err
@@ -131,23 +131,30 @@ func writeIncrementalResponseData(buf *bytes.Buffer, data any) error {
 	return nil
 }
 
-// UnmarshalJSON distinguishes a failed stream from a deferred data patch.
+// UnmarshalJSON preserves explicit nulls for streamed items and deferred data.
 func (p *IncrementalPayload) UnmarshalJSON(data []byte) error {
 	var decoded incrementalPayloadJSON
+	// Missing keys leave the pointers intact. Explicit null clears them.
 	aux := struct {
 		*incrementalPayloadJSON
-		Items json.RawMessage `json:"items"`
-	}{incrementalPayloadJSON: &decoded}
+		Data  *any   `json:"data"`
+		Items *[]any `json:"items"`
+	}{incrementalPayloadJSON: &decoded, Data: &decoded.Data, Items: &decoded.Items}
 	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	if len(aux.Items) > 0 {
-		decoded.ItemsNull = bytes.Equal(bytes.TrimSpace(aux.Items), []byte("null"))
-		if !decoded.ItemsNull {
-			if err := json.Unmarshal(aux.Items, &decoded.Items); err != nil {
-				return err
-			}
-		}
+	if aux.Data == nil {
+		// Match a failed deferred selection set from the executor. A nil
+		// interface would omit the data key when forwarding the patch.
+		decoded.Data = (*OrderedObject)(nil)
+	} else {
+		decoded.Data = *aux.Data
+	}
+	if aux.Items == nil {
+		decoded.ItemsNull = true
+		decoded.Items = nil
+	} else {
+		decoded.Items = *aux.Items
 	}
 	*p = IncrementalPayload(decoded)
 	return nil

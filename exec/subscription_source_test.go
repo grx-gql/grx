@@ -3,6 +3,7 @@ package exec_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/grx-gql/grx/core"
@@ -10,6 +11,17 @@ import (
 	"github.com/grx-gql/grx/plugins"
 	"github.com/grx-gql/grx/schema"
 )
+
+func TestSubscriptionRejectsSendOnlySource(t *testing.T) {
+	s := roadmapSubscriptionSchema(t)
+	s.Subscription.Fields["event"].Resolver = func(context.Context, schema.ResolveParams) (any, error) {
+		return make(chan<- string), nil
+	}
+	stream, err := exec.New(s, nil).Subscribe(t.Context(), core.Request{Query: `subscription { event }`})
+	if stream != nil || err == nil || !strings.Contains(err.Error(), "receive") {
+		t.Fatalf("expected a channel direction error before starting the stream, got %v, %v", stream, err)
+	}
+}
 
 func TestRoadmapAuditSubscriptionArgumentDefault(t *testing.T) {
 	s := roadmapSubscriptionSchema(t)

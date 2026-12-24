@@ -16,6 +16,12 @@ Database driver text, JWT parsing failures, **`fmt.Errorf("%w")` chains exposing
 
 </Callout>
 
+### Hide validation suggestions
+
+Use `grx.WithHideSuggestions()`, `server.Config{HideSuggestions: true}`, or `exec.WithHideSuggestions()` to omit optional hints such as the example selection after “Did you mean”. By default GRX includes this hint when an object field has no selection. Unknown fields, arguments and types already receive errors without lists of similar names.
+
+The option keeps the validation message, source locations and extensions. It works independently of `MaskInternalErrors`. Treat this as defense in depth. Error messages can still identify the field and its type. Keep authorization and introspection policies in place.
+
 ### What **`MaskInternalErrors`** changes
 
 Configured through **`server.Config`**, masking swaps internal resolver/plugin/panic fallout for a deterministic client string while richer detail still reaches **`plugins.Plugin.Error`** hooks for logging dashboards.
