@@ -89,8 +89,10 @@ func formatGraphQLScalarLiteral(typeName string, value any) (string, bool) {
 			return strconv.Quote(raw), true
 		case int, int8, int16, int32, int64:
 			return strconv.FormatInt(reflect.ValueOf(value).Int(), 10), true
-		case uint, uint8, uint16, uint32:
+		case uint8, uint16, uint32:
 			return strconv.FormatUint(reflect.ValueOf(value).Uint(), 10), true
+		case uint, uint64:
+			return schema.FormatSDLDefault(value)
 		default:
 			return "", false
 		}
