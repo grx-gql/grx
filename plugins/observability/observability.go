@@ -133,9 +133,20 @@ type MetricsRecorderFunc func(ctx context.Context, m OperationMetrics)
 // ObserveOperation calls f.
 func (f MetricsRecorderFunc) ObserveOperation(ctx context.Context, m OperationMetrics) { f(ctx, m) }
 
-type metricsState struct {
+// Combine the timing state and its context node in one allocation. Keys
+// are private typed plugin pointers so nested instances stay independent.
+type timingContext struct {
+	context.Context
+	key           any
 	start         time.Time
 	operationName string
+}
+
+func (c *timingContext) Value(key any) any {
+	if key == c.key {
+		return c
+	}
+	return c.Context.Value(key)
 }
 
 type metricsKey *MetricsPlugin
@@ -154,12 +165,12 @@ func NewMetricsPlugin(recorder MetricsRecorder) *MetricsPlugin {
 
 // RequestStart stamps the operation start time.
 func (p *MetricsPlugin) RequestStart(ctx context.Context, req core.Request) (context.Context, error) {
-	return context.WithValue(ctx, metricsKey(p), &metricsState{start: time.Now(), operationName: req.OperationName}), nil
+	return &timingContext{Context: ctx, key: metricsKey(p), start: time.Now(), operationName: req.OperationName}, nil
 }
 
 // ResponseSend reports the completed operation's metrics.
 func (p *MetricsPlugin) ResponseSend(ctx context.Context, res core.Response) error {
-	state, _ := ctx.Value(metricsKey(p)).(*metricsState)
+	state, _ := ctx.Value(metricsKey(p)).(*timingContext)
 	if state == nil {
 		return nil
 	}
@@ -175,11 +186,6 @@ func (p *MetricsPlugin) ResponseSend(ctx context.Context, res core.Response) err
 // ---------------------------------------------------------------------------
 // Access logs: one structured line per operation.
 // ---------------------------------------------------------------------------
-
-type accessLogState struct {
-	start         time.Time
-	operationName string
-}
 
 type accessLogKey *AccessLogPlugin
 
@@ -200,12 +206,12 @@ func NewAccessLogPlugin(logger *slog.Logger) *AccessLogPlugin {
 
 // RequestStart stamps the operation start time.
 func (p *AccessLogPlugin) RequestStart(ctx context.Context, req core.Request) (context.Context, error) {
-	return context.WithValue(ctx, accessLogKey(p), &accessLogState{start: time.Now(), operationName: req.OperationName}), nil
+	return &timingContext{Context: ctx, key: accessLogKey(p), start: time.Now(), operationName: req.OperationName}, nil
 }
 
 // ResponseSend logs the access record.
 func (p *AccessLogPlugin) ResponseSend(ctx context.Context, res core.Response) error {
-	state, _ := ctx.Value(accessLogKey(p)).(*accessLogState)
+	state, _ := ctx.Value(accessLogKey(p)).(*timingContext)
 	if state == nil {
 		return nil
 	}

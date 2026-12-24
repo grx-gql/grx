@@ -248,3 +248,19 @@ func TestNestedObserverContexts(t *testing.T) {
 		t.Fatalf("metric %q, log %s", got, buf.String())
 	}
 }
+
+func TestTimingContextsForwardCancellationAndValues(t *testing.T) {
+	type key struct{}
+	parent, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, "ok"))
+	defer cancel()
+	metrics := observability.NewMetricsPlugin(observability.MetricsRecorderFunc(func(context.Context, observability.OperationMetrics) {}))
+	ctx, _ := metrics.RequestStart(parent, core.Request{})
+	ctx, _ = observability.NewAccessLogPlugin(nil).RequestStart(ctx, core.Request{})
+	if ctx.Value(key{}) != "ok" || ctx.Done() != parent.Done() {
+		t.Fatal("plugin context lost parent state")
+	}
+	cancel()
+	if ctx.Err() != context.Canceled || context.Cause(ctx) != context.Canceled {
+		t.Fatal("cancellation did not reach plugin context")
+	}
+}
