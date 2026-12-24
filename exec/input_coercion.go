@@ -182,12 +182,16 @@ func coerceScalarInput(typeName string, raw any) (any, error) {
 	}
 }
 
+func inGraphQLIntRange(value int64) bool {
+	return value >= math.MinInt32 && value <= math.MaxInt32
+}
+
 func coerceIntInput(raw any) (any, error) {
 	value, ok := signedInteger(raw)
 	if !ok {
 		return nil, fmt.Errorf("expected Int, got %T", raw)
 	}
-	if value < math.MinInt32 || value > math.MaxInt32 {
+	if !inGraphQLIntRange(value) {
 		return nil, fmt.Errorf("Int value %d outside 32-bit range", value)
 	}
 	return int(value), nil

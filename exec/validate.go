@@ -450,7 +450,7 @@ func validateDirectiveArguments(loc core.Location, d directive) []validationErro
 			}
 		}
 		if raw, ok := directiveArgumentValue(d.Args, "initialCount"); ok {
-			if _, ok := raw.(int); !ok {
+			if n, ok := raw.(int); !ok || !inGraphQLIntRange(int64(n)) {
 				return []validationError{newValidationError(loc, `Argument "initialCount" on directive "@stream" must be Int.`)}
 			}
 		}
@@ -657,11 +657,19 @@ func validateInputObjectValue(io *schema.InputObject, value any, loc core.Locati
 func validateScalarLiteral(typeName string, value any, loc core.Location) []validationError {
 	switch typeName {
 	case "Int":
-		switch value.(type) {
-		case int, int64:
-			return nil
+		var n int64
+		switch v := value.(type) {
+		case int:
+			n = int64(v)
+		case int64:
+			n = v
+		default:
+			return []validationError{newValidationError(loc, `Int cannot represent non-integer value: %v.`, value)}
 		}
-		return []validationError{newValidationError(loc, `Int cannot represent non-integer value: %v.`, value)}
+		if !inGraphQLIntRange(n) {
+			return []validationError{newValidationError(loc, `Int cannot represent non 32-bit signed integer value: %d.`, n)}
+		}
+		return nil
 	case "Float":
 		switch value.(type) {
 		case int, int64, float64:
