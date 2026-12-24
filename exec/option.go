@@ -17,6 +17,13 @@ func WithDisableIntrospection() ExecutorOption {
 	}
 }
 
+// WithHideSuggestions removes optional hints from validation messages.
+func WithHideSuggestions() ExecutorOption {
+	return func(e *Executor) {
+		e.validation.hideSuggestions = true
+	}
+}
+
 // WithMaxSelectionDepth sets a maximum nesting depth for selection sets in
 // parsed documents. Zero disables the limit.
 func WithMaxSelectionDepth(depth int) ExecutorOption {

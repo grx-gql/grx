@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -33,7 +34,7 @@ func PrintSDL(s *Schema) string {
 			writeDescription(&b, typed.Description)
 			fmt.Fprintf(&b, "scalar %s", typed.Name())
 			if typed.SpecifiedByURL != "" && !hasAppliedDirective(typed.Directives, "specifiedBy") {
-				fmt.Fprintf(&b, " @specifiedBy(url: %s)", strconv.Quote(typed.SpecifiedByURL))
+				fmt.Fprintf(&b, " @specifiedBy(url: %s)", quoteSDLString(typed.SpecifiedByURL))
 			}
 			writeAppliedDirectives(&b, typed.Directives, s.DirectiveDefinitions)
 			b.WriteString("\n\n")
@@ -46,13 +47,14 @@ func PrintSDL(s *Schema) string {
 			sort.Slice(ev, func(i, j int) bool { return ev[i].Name < ev[j].Name })
 			for _, v := range ev {
 				if v.Description != "" {
-					fmt.Fprintf(&b, "  \"\"\"%s\"\"\"\n", v.Description)
+					b.WriteString("  ")
+					writeDescription(&b, v.Description)
 				}
 				fmt.Fprintf(&b, "  %s", v.Name)
 				if v.IsDeprecated && !hasAppliedDirective(v.Directives, "deprecated") {
 					b.WriteString(" @deprecated")
 					if v.DeprecationReason != nil && *v.DeprecationReason != "" {
-						fmt.Fprintf(&b, "(reason: %s)", strconv.Quote(*v.DeprecationReason))
+						fmt.Fprintf(&b, "(reason: %s)", quoteSDLString(*v.DeprecationReason))
 					}
 				}
 				writeAppliedDirectives(&b, v.Directives, s.DirectiveDefinitions)
@@ -136,11 +138,15 @@ func writeDescription(b *strings.Builder, desc string) {
 	if desc == "" {
 		return
 	}
-	if !strings.Contains(desc, "\n") {
-		fmt.Fprintf(b, "\"\"\"%s\"\"\"\n", desc)
-	} else {
-		fmt.Fprintf(b, "\"\"\"\n%s\n\"\"\"\n", desc)
+	// Block strings normalize indentation and can collide with closing quotes.
+	if strings.ContainsAny(desc, "\r\n\"\\") || strings.TrimSpace(desc) == "" {
+		b.WriteString(formatDirectiveValue(desc, nil))
+		b.WriteByte('\n')
+		return
 	}
+	b.WriteString(`"""`)
+	b.WriteString(desc)
+	b.WriteString("\"\"\"\n")
 }
 
 func writeInterfaceFields(b *strings.Builder, iface *Interface, definitions map[string]*DirectiveDefinition) {
@@ -185,7 +191,8 @@ func sortedFieldKeys(fields map[string]*Field) []string {
 func formatField(f *Field, input bool, definitions map[string]*DirectiveDefinition) string {
 	var sb strings.Builder
 	if f.Description != "" {
-		fmt.Fprintf(&sb, "  \"\"\"%s\"\"\"\n  ", f.Description)
+		writeDescription(&sb, f.Description)
+		sb.WriteString("  ")
 	}
 	sb.WriteString(f.Name)
 	if !input && len(f.Args) > 0 {
@@ -202,8 +209,8 @@ func formatField(f *Field, input bool, definitions map[string]*DirectiveDefiniti
 	}
 	sb.WriteString(": ")
 	sb.WriteString(f.Type.Name())
-	if input {
-		if s, ok := formatSDLDefault(f.DefaultValue); ok {
+	if input && f.DefaultValue != nil {
+		if s, ok := formatSDLLiteral(f.DefaultValue, f.Type); ok {
 			sb.WriteString(" = ")
 			sb.WriteString(s)
 		}
@@ -211,7 +218,7 @@ func formatField(f *Field, input bool, definitions map[string]*DirectiveDefiniti
 	if f.IsDeprecated && !hasAppliedDirective(f.Directives, "deprecated") {
 		sb.WriteString(" @deprecated")
 		if f.DeprecationReason != nil && *f.DeprecationReason != "" {
-			fmt.Fprintf(&sb, "(reason: %s)", strconv.Quote(*f.DeprecationReason))
+			fmt.Fprintf(&sb, "(reason: %s)", quoteSDLString(*f.DeprecationReason))
 		}
 	}
 	writeAppliedDirectives(&sb, f.Directives, definitions)
@@ -221,13 +228,27 @@ func formatField(f *Field, input bool, definitions map[string]*DirectiveDefiniti
 
 func FormatSDLDefault(v any) (string, bool) { return formatSDLDefault(v) }
 
+// GraphQL accepts JSON string escapes. Go-only escapes such as \x00 are invalid.
+func quoteSDLString(value string) string {
+	for i := 0; i < len(value); i++ {
+		if value[i] < ' ' || value[i] == '"' || value[i] == '\\' {
+			encoded, err := json.Marshal(value)
+			if err != nil {
+				panic(fmt.Errorf("quote GraphQL string: %w", err))
+			}
+			return string(encoded)
+		}
+	}
+	return `"` + value + `"`
+}
+
 func formatSDLDefault(v any) (string, bool) {
 	if v == nil {
 		return "", false
 	}
 	switch x := v.(type) {
 	case string:
-		return strconv.Quote(x), true
+		return quoteSDLString(x), true
 	case bool:
 		if x {
 			return "true", true
