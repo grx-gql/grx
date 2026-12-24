@@ -43,6 +43,30 @@ func TestListInputCoercionFromJSONVariables(t *testing.T) {
 	}
 }
 
+func TestScalarResultsReuseValidatedValues(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"String", "hello"},
+		{"ID", "user_123"},
+		{"Int", 123456},
+		{"Boolean", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			allocations := testing.AllocsPerRun(100, func() {
+				got, err := coerceBuiltInScalar(tc.name, tc.value)
+				if err != nil || got != tc.value {
+					t.Fatalf("got %v, %v", got, err)
+				}
+			})
+			if allocations != 0 {
+				t.Fatalf("reusing a valid %s allocated %v times", tc.name, allocations)
+			}
+		})
+	}
+}
+
 type scalarCoercionQuery struct{}
 
 func (scalarCoercionQuery) Count(ctx context.Context) (int, error) {
@@ -79,6 +103,50 @@ func TestScalarResultCoercionSerializesBuiltInInt(t *testing.T) {
 		}
 	default:
 		t.Fatalf("expected numeric count, got %T %#v", data["count"], data["count"])
+	}
+}
+
+type resultLabel string
+type resultFlag bool
+type resultCount int64
+type resultRatio float32
+
+type namedResults struct {
+	Label *resultLabel
+	Flag  resultFlag
+	Count resultCount
+	Ratio []resultRatio
+}
+
+type namedResultsQuery struct{}
+
+func (namedResultsQuery) Values() namedResults {
+	label := resultLabel("ready")
+	return namedResults{Label: &label, Flag: true, Count: 42, Ratio: []resultRatio{1.25}}
+}
+
+func TestExecutorNamedScalarResults(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: namedResultsQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := New(s, nil).Execute(t.Context(), core.Request{Query: `{ values { label flag count ratio } }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("errors = %#v", res.Errors)
+	}
+	values := responseObject(t, responseObject(t, res.Data)["values"])
+	ratios, ok := values["ratio"].([]any)
+	if values["label"] != "ready" || values["flag"] != true || values["count"] != 42 || !ok || len(ratios) != 1 || ratios[0] != 1.25 {
+		t.Fatalf("values = %#v", values)
+	}
+}
+
+func TestNamedScalarResultConstraints(t *testing.T) {
+	if _, err := coerceBuiltInScalar("Int", resultCount(math.MaxInt32+1)); err == nil || err.Error() != "integer overflow" {
+		t.Fatalf("overflow error = %v", err)
+	}
+	if _, err := coerceBuiltInScalar("Float", resultRatio(math.Inf(1))); err == nil || err.Error() != "Float value must be finite" {
+		t.Fatalf("non-finite error = %v", err)
 	}
 }
 
@@ -119,6 +187,36 @@ func (builtinScalarsQuery) Approx32(context.Context) (float32, error) {
 
 func (builtinScalarsQuery) Exact64(context.Context) (float64, error) {
 	return 2.5, nil
+}
+
+func (builtinScalarsQuery) NonFinite() float32 {
+	return float32(math.Inf(1))
+}
+
+func TestNonFiniteFloat32(t *testing.T) {
+	for _, value := range []float32{float32(math.NaN()), float32(math.Inf(-1)), float32(math.Inf(1))} {
+		if _, err := coerceFloatInput(value); err == nil {
+			t.Errorf("accepted Float input %v", value)
+		}
+		if _, err := coerceFloatOutput(value); err == nil {
+			t.Errorf("accepted Float output %v", value)
+		}
+	}
+}
+
+func TestNonFiniteFloatResultPreservesSibling(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: builtinScalarsQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := New(s, nil).Execute(t.Context(), core.Request{Query: `{ nonFinite approx32 }`})
+	if len(response.Errors) != 1 || len(response.Errors[0].Path) != 1 || response.Errors[0].Path[0] != "nonFinite" {
+		t.Fatalf("errors = %#v", response.Errors)
+	}
+	data := responseObject(t, response.Data)
+	if value, ok := data["nonFinite"]; !ok || value != nil || data["approx32"] != 1.25 {
+		t.Fatalf("data = %#v", data)
+	}
 }
 
 func TestExecutorBuiltinScalarsFromTypicalResolverTypes(t *testing.T) {

@@ -112,7 +112,7 @@ func (e *Executor) completeResolvedField(ctx context.Context, selected selection
 	streamed := false
 	if collector := arenaCollector(arena); collector != nil && resolverErr == nil && value != nil {
 		if active, initialCount, label := streamDirective(selected.Directives); active {
-			if itemType, ok := listItemType(field.Type); ok {
+			if itemType, ok := listItemType(field.Type); ok && !isNilPointer(value) {
 				resolved, nestedErrors = e.completeListStreamed(ctx, itemType, value, selected.Selections, fragments, fieldPath, initialCount, label, collector)
 				streamed = true
 			}

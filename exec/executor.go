@@ -38,10 +38,12 @@ type Executor struct {
 	Schema               *schema.Schema
 	Plugins              []plugins.Plugin
 	disableIntrospection bool
+	allowPartialData     bool
 	maxSelectionDepth    int
 	maxSelectionCount    int
 	maxAliasCount        int
 	maxRootFieldCount    int
+	validation           validationOptions
 	maskInternalErrors   bool
 	clientErrorMessage   string
 	operationAuthorizer  OperationAuthorizer
@@ -169,7 +171,7 @@ func (e *Executor) prepareExecution(ctx context.Context, req core.Request) (cont
 		e.notifyError(ctx, err)
 		return e.shortResponse(ctx, err)
 	}
-	if verrs := ValidateDocument(e.Schema, bundle, doc); len(verrs) > 0 {
+	if verrs := e.validation.validateDocument(e.Schema, bundle); len(verrs) > 0 {
 		res := e.validationFailResponse(ctx, verrs)
 		return ctx, nil, document{}, &res
 	}
@@ -259,7 +261,7 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 		e.notifyError(ctx, err)
 		return nil, err
 	}
-	if verrs := ValidateDocument(e.Schema, bundle, doc); len(verrs) > 0 {
+	if verrs := e.validation.validateDocument(e.Schema, bundle); len(verrs) > 0 {
 		return nil, verrs[0]
 	}
 	doc, err = coerceOperationVariables(e.Schema, doc, req.Variables)
@@ -312,10 +314,16 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 		return nil, err
 	}
 	sourceValue := reflect.ValueOf(source)
-	if sourceValue.Kind() != reflect.Chan {
-		err := fmt.Errorf("subscription resolver %q must return a channel, got %T", rootField.Name, source)
+	if sourceValue.Kind() != reflect.Chan || sourceValue.Type().ChanDir() == reflect.SendDir {
+		err := fmt.Errorf("subscription resolver %q must return a channel that supports receive operations, got %T", rootField.Name, source)
 		e.notifyError(ctx, err)
 		return nil, err
+	}
+
+	if sourceValue.IsNil() {
+		err := fmt.Errorf("subscription resolver %q returned a nil channel", rootField.Name)
+		e.notifyError(ctx, err)
+		return nil, e.maskError(err, true)
 	}
 
 	outKey := rootField.responseKey()
@@ -323,6 +331,8 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 	out := make(chan core.Response)
 	go func() {
 		defer close(out)
+		path := []any{outKey}
+		nonNull := e.propagates(ctx, field.Type)
 		ctxDone := reflect.ValueOf(ctx.Done())
 		cases := []reflect.SelectCase{
 			{Dir: reflect.SelectRecv, Chan: ctxDone},
@@ -340,15 +350,17 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 			var data any
 			var fieldErrors []core.Error
 			if len(e.loaders) > 0 {
-				data, fieldErrors = e.completeLoaderEvent(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, []any{outKey})
+				data, fieldErrors = e.completeLoaderEvent(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, path)
 			} else {
-				data, fieldErrors = e.completeValue(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, []any{outKey})
+				data, fieldErrors = e.completeValue(ctx, field.Type, value.Interface(), rootField.Selections, doc.Fragments, path)
 			}
-			payload := core.NewOrderedObject(1)
-			payload.Set(outKey, data)
-			res := core.Response{Data: payload}
-			if len(fieldErrors) > 0 {
-				res.Errors = fieldErrors
+			res := core.Response{Errors: completionErrorLocations(fieldErrors, rootField.Location)}
+			if data == nil && nonNull {
+				res.DataNull = true
+			} else {
+				payload := core.NewOrderedObject(1)
+				payload.Set(outKey, data)
+				res.Data = payload
 			}
 			res = e.sendResponse(ctx, res)
 
@@ -481,10 +493,8 @@ func isNullableGraphQLType(t schema.Type) bool {
 
 func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Object, source any, selections []selection, fragments map[string]*fragmentDef, path []any) (*core.OrderedObject, []core.Error) {
 	arena := lookupPathArena(ctx)
-	collector := (*incrementalCollector)(nil)
-	if arena != nil {
-		collector = arena.collector
-	}
+	collector := arenaCollector(arena)
+	mark := collector.mark()
 
 	flat, defers, flatErrs := e.prepareSelections(arena, object, selections, fragments)
 	var errors []core.Error
@@ -510,6 +520,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 				if arena != nil && arena.batch != nil && e.queryConcurrency > 1 && len(path) == 0 {
 					nullRoot = true
 				} else {
+					collector.discardFrom(mark)
 					return nil, errors
 				}
 			}
@@ -520,6 +531,7 @@ func (e *Executor) executeSelectionSet(ctx context.Context, object *schema.Objec
 		data.Set(key, value)
 	}
 	if nullRoot {
+		collector.discardFrom(mark)
 		return nil, errors
 	}
 	return finalizeSelectionObject(data, errors)
@@ -695,8 +707,11 @@ func (e *Executor) completeObjectValue(ctx context.Context, object *schema.Objec
 	return data, errs
 }
 
-func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (any, []core.Error) {
+func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (result any, failures []core.Error) {
 	arena := lookupPathArena(ctx)
+	if collector := arenaCollector(arena); collector != nil {
+		defer collector.discardNullList(&result, len(collector.work))
+	}
 
 	raw := reflect.ValueOf(value)
 	if raw.Kind() == reflect.Pointer {

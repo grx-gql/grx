@@ -19,6 +19,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -91,9 +92,8 @@ type Conn struct {
 	// during the handshake; data frames are then compressed per message.
 	permessageDeflate bool
 
-	writeMu  sync.Mutex
-	closedMu sync.Mutex
-	closed   bool
+	writeMu sync.Mutex
+	closed  atomic.Bool
 
 	// continuation tracks the in-flight fragmented data message. It is set
 	// by the first non-FIN data frame and cleared by the FIN continuation.
@@ -448,6 +448,12 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 		defer c.conn.SetWriteDeadline(time.Time{})
 	}
 
+	// Publish the close while holding writeMu so a queued writer cannot
+	// send a frame between the close and the state change.
+	if opcode == OpcodeClose {
+		c.markClosed()
+	}
+
 	first := byte(0x80 | (opcode & 0x0F))
 	if rsv1 {
 		first |= 0x40
@@ -466,15 +472,13 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 	}
 
 	if _, err := c.conn.Write(header); err != nil {
-		c.markClosed()
-		return err
+		return c.failWrite(err)
 	}
 	if length == 0 {
 		return nil
 	}
 	if _, err := c.conn.Write(payload); err != nil {
-		c.markClosed()
-		return err
+		return c.failWrite(err)
 	}
 	return nil
 }
@@ -486,19 +490,23 @@ func (c *Conn) SendClose(code uint16, reason string) {
 	binary.BigEndian.PutUint16(body, code)
 	copy(body[2:], reason)
 	_ = c.writeFrame(OpcodeClose, body)
-	c.markClosed()
 }
 
 func (c *Conn) markClosed() {
-	c.closedMu.Lock()
-	defer c.closedMu.Unlock()
-	c.closed = true
+	c.closed.Store(true)
 }
 
 func (c *Conn) isClosed() bool {
-	c.closedMu.Lock()
-	defer c.closedMu.Unlock()
-	return c.closed
+	return c.closed.Load()
+}
+
+// A partial frame cannot be retried. Close the socket to wake the
+// dispatcher even when the peer sends no more frames.
+func (c *Conn) failWrite(writeErr error) error {
+	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		return errors.Join(writeErr, err)
+	}
+	return writeErr
 }
 
 // Close terminates the underlying network connection.

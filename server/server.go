@@ -73,6 +73,9 @@ type Config struct {
 	// DisableIntrospection rejects __schema / __type introspection documents.
 	DisableIntrospection bool
 
+	// HideSuggestions omits validation hints without masking the underlying errors.
+	HideSuggestions bool
+
 	// MaxHTTPRequestBytes limits the default GraphQL HTTP transport (POST body
 	// and GET query parameters). Zero leaves the transport unlimited.
 	MaxHTTPRequestBytes int64
@@ -212,6 +215,9 @@ func New(config Config) (*Server, error) {
 	var execOpts []exec.ExecutorOption
 	if config.DisableIntrospection {
 		execOpts = append(execOpts, exec.WithDisableIntrospection())
+	}
+	if config.HideSuggestions {
+		execOpts = append(execOpts, exec.WithHideSuggestions())
 	}
 	if config.MaskInternalErrors {
 		execOpts = append(execOpts, exec.WithClientErrorMasking(config.ClientErrorMessage))

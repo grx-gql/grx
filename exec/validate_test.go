@@ -302,11 +302,11 @@ func TestValidationHelperBranches(t *testing.T) {
 		{&schema.Enum{TypeName: "Role", Values: []schema.EnumValue{{Name: "ADMIN"}}}, "USER"},
 		{&schema.Enum{TypeName: "Role", Values: []schema.EnumValue{{Name: "ADMIN"}}}, 1},
 	} {
-		if errs := validateInputValue(tc.typ, tc.value, loc, "value"); len(errs) == 0 {
+		if errs := validateInputValue(tc.typ, tc.value, loc); len(errs) == 0 {
 			t.Fatalf("expected validation error for %T %#v", tc.typ, tc.value)
 		}
 	}
-	if errs := validateInputValue(&schema.List{OfType: intType}, int64(1), loc, "value"); len(errs) != 0 {
+	if errs := validateInputValue(&schema.List{OfType: intType}, int64(1), loc); len(errs) != 0 {
 		t.Fatalf("single list item should validate: %#v", errs)
 	}
 	oneOf := &schema.InputObject{TypeName: "One", IsOneOf: true, Fields: map[string]*schema.Field{
@@ -468,6 +468,46 @@ func TestValidationScalarLiteralTypes(t *testing.T) {
 				t.Fatalf("expected error containing %q, got %#v", tc.want, errs)
 			}
 		})
+	}
+}
+
+func TestIntLiteralRange(t *testing.T) {
+	e := newValExecutor(t)
+	for _, value := range []string{"2147483648", "-2147483649"} {
+		for _, query := range []string{
+			`{ search(term: "x", count: ` + value + `) }`,
+			`query Q($n: Int = ` + value + `) { search(term: "x", count: $n) }`,
+		} {
+			response := e.Execute(t.Context(), core.Request{Query: query, Variables: map[string]any{"n": 1}})
+			if len(response.Errors) != 1 || response.Errors[0].Extensions["code"] != "GRAPHQL_VALIDATION_FAILED" {
+				t.Errorf("expected validation failure for %s, got %+v", query, response)
+			}
+		}
+	}
+	for _, value := range []string{"2147483647", "-2147483648"} {
+		if errs := valErrors(t, e, `{ search(term: "x", count: `+value+`) }`); len(errs) != 0 {
+			t.Errorf("valid Int %s: %v", value, errs)
+		}
+	}
+}
+
+func TestStreamInitialCountIntRange(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: incrementalQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil)
+	for _, value := range []string{"2147483648", "-2147483649"} {
+		req := core.Request{Query: "{ friends @stream(initialCount:" + value + ") { id } }"}
+		initial, patches := e.ExecuteIncremental(t.Context(), req)
+		if len(patches) != 0 || len(initial.Errors) != 1 || initial.Errors[0].Extensions["code"] != core.ErrorCodeValidationFailed {
+			t.Errorf("initialCount %s returned %+v and %d patches", value, initial, len(patches))
+		}
+	}
+	for _, value := range []string{"2147483647", "-2147483648"} {
+		if errs := valErrors(t, e, "{ friends @stream(initialCount:"+value+") { id } }"); len(errs) != 0 {
+			t.Errorf("valid Int %s rejected: %v", value, errs)
+		}
 	}
 }
 
