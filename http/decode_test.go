@@ -432,6 +432,13 @@ func TestBatchChecksOperationsInOrder(t *testing.T) {
 	}
 }
 
+func TestMultipartBatchChecksVariableLimitBeforeNextOperation(t *testing.T) {
+	raw := []byte(`[{"variables":{"x":1}},{"variables":42}]`)
+	if _, err := parsePostGraphQLJSONLenient(raw, Config{MaxVariableBytes: 4}); err == nil || !strings.Contains(err.Error(), "variables exceed") {
+		t.Fatalf("expected first operation's variable limit error, got %v", err)
+	}
+}
+
 func BenchmarkRejectFirstBatchOperation(b *testing.B) {
 	raw := []byte(`[{}` + strings.Repeat(`,{"query":"{x}","variables":{"id":42}}`, 99) + "]")
 	b.ReportAllocs()

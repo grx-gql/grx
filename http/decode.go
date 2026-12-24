@@ -55,7 +55,10 @@ func decodeGraphQLHTTP(r *nethttp.Request, config Config) (decodedRequest, error
 }
 
 func parsePostGraphQLJSON(raw []byte, config Config) ([]core.GraphQLBody, error) {
-	raw = bytes.TrimSpace(raw)
+	return decodeValidatedOperations(bytes.TrimSpace(raw), config, validateOperation)
+}
+
+func decodeValidatedOperations(raw []byte, config Config, validate func(*core.GraphQLBody, Config) error) ([]core.GraphQLBody, error) {
 	// A single operation (including a one-element batch) does not need
 	// a streaming decoder. Let encoding/json recognize nested values and
 	// escaped delimiters rather than trying to split JSON on commas.
@@ -64,7 +67,7 @@ func parsePostGraphQLJSON(raw []byte, config Config) ([]core.GraphQLBody, error)
 		if err != nil {
 			return nil, err
 		}
-		if err := validateOperation(&bodies[0], config); err != nil {
+		if err := validate(&bodies[0], config); err != nil {
 			return nil, err
 		}
 		return bodies, nil
@@ -86,7 +89,7 @@ func parsePostGraphQLJSON(raw []byte, config Config) ([]core.GraphQLBody, error)
 		if err := decoder.Decode(body); err != nil {
 			return nil, fmt.Errorf("invalid GraphQL JSON body: %s", err.Error())
 		}
-		if err := validateOperation(body, config); err != nil {
+		if err := validate(body, config); err != nil {
 			return nil, err
 		}
 	}
@@ -164,16 +167,12 @@ func parseMultipartGraphQL(r *nethttp.Request, config Config) ([]core.GraphQLBod
 // without enforcing the non-empty-query rule, which is checked after uploads
 // are injected.
 func parsePostGraphQLJSONLenient(raw []byte, config Config) ([]core.GraphQLBody, error) {
-	bodies, err := decodeOperationBodies(raw)
-	if err != nil || config.MaxVariableBytes <= 0 {
-		return bodies, err
+	if config.MaxVariableBytes <= 0 {
+		return decodeOperationBodies(raw)
 	}
-	for i := range bodies {
-		if err := validateVariableBytes(bodies[i].Variables, config.MaxVariableBytes); err != nil {
-			return nil, err
-		}
-	}
-	return bodies, nil
+	return decodeValidatedOperations(raw, config, func(body *core.GraphQLBody, c Config) error {
+		return validateVariableBytes(body.Variables, c.MaxVariableBytes)
+	})
 }
 
 func decodeOperationBodies(raw []byte) ([]core.GraphQLBody, error) {
