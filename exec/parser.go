@@ -950,10 +950,75 @@ func readString(input string, start int) (string, int, error) {
 	return "", 0, fmt.Errorf("unterminated string literal")
 }
 
+// Estimate the capacity from the first unescaped quote. After two
+// escaped quotes, stop searching and let the builder grow as needed.
+// This bounds speculative allocation and avoids rescanning dense escapes.
+func escapedStringSize(input string, escapeAt int) int {
+	pos := escapeAt
+	for range 2 {
+		i := strings.IndexByte(input[pos:], '"')
+		if i < 0 {
+			return len(input)
+		}
+		quote := pos + i
+		j := quote
+		for j > pos && input[j-1] == '\\' {
+			j--
+		}
+		if (quote-j)%2 == 0 {
+			return quote
+		}
+		pos = quote + 1
+	}
+	return pos + min(512, len(input)-pos)
+}
+
+// Unicode escapes are handled separately. A zero entry is never a valid
+// single-byte escape in GraphQL.
+var simpleEscapes = [256]byte{'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
+
+func shortEscapedString(s string, escapeAt int) (string, int, bool) {
+	var buf [32]byte
+	written := copy(buf[:], s[:escapeAt])
+	for j := escapeAt; j < len(s); j++ {
+		c := s[j]
+		switch c {
+		case '"':
+			return string(buf[:written]), j, true
+		case '\\':
+			j++
+			if j == len(s) || simpleEscapes[s[j]] == 0 {
+				return "", 0, false
+			}
+			c = simpleEscapes[s[j]]
+		case '\n', '\r':
+			return "", 0, false
+		default:
+			if c >= utf8.RuneSelf {
+				return "", 0, false
+			}
+		}
+		buf[written] = c
+		written++
+	}
+	return "", 0, false
+}
+
 func readStringSlow(input string, contentStart, escapeAt int) (string, int, error) {
 	n := len(input)
 	var b strings.Builder
-	b.Grow(n - contentStart)
+	size := n - contentStart
+	if n-escapeAt > 16 {
+		size = escapedStringSize(input[contentStart:], escapeAt-contentStart)
+	}
+	// Short escaped literals fit in a stack buffer. Copy only the decoded
+	// bytes into the result and leave Unicode escapes to the full decoder.
+	if size <= 32 {
+		if text, end, ok := shortEscapedString(input[contentStart:min(n, contentStart+size+1)], escapeAt-contentStart); ok {
+			return text, contentStart + end + 1, nil
+		}
+	}
+	b.Grow(size)
 	b.WriteString(input[contentStart:escapeAt])
 
 	for j := escapeAt; j < n; {
@@ -968,67 +1033,68 @@ func readStringSlow(input string, contentStart, escapeAt int) (string, int, erro
 				return "", 0, fmt.Errorf("unterminated string literal")
 			}
 			esc := input[j+1]
-			switch esc {
-			case '"':
-				b.WriteByte('"')
+			if decoded := simpleEscapes[esc]; decoded != 0 {
+				b.WriteByte(decoded)
 				j += 2
-			case '\\':
-				b.WriteByte('\\')
-				j += 2
-			case '/':
-				b.WriteByte('/')
-				j += 2
-			case 'b':
-				b.WriteByte('\b')
-				j += 2
-			case 'f':
-				b.WriteByte('\f')
-				j += 2
-			case 'n':
-				b.WriteByte('\n')
-				j += 2
-			case 'r':
-				b.WriteByte('\r')
-				j += 2
-			case 't':
-				b.WriteByte('\t')
-				j += 2
-			case 'u':
-				r, consumed, err := readUnicodeEscape(input, j)
-				if err != nil {
-					return "", 0, err
-				}
-				// Combine UTF-16 surrogate pair `\uD83D\uDE00` if present.
-				if consumed == 6 && utf16.IsSurrogate(r) && j+consumed+1 < n && input[j+consumed] == '\\' && input[j+consumed+1] == 'u' {
-					r2, consumed2, err2 := readUnicodeEscape(input, j+consumed)
-					if err2 == nil && consumed2 == 6 && utf16.IsSurrogate(r2) {
-						if combined := utf16.DecodeRune(r, r2); combined != utf8.RuneError {
-							b.WriteRune(combined)
-							j += consumed + consumed2
-							continue
-						}
+				for j+1 < n && input[j] == '\\' {
+					next := simpleEscapes[input[j+1]]
+					if next == 0 {
+						break
 					}
+					b.WriteByte(next)
+					j += 2
 				}
-				if utf16.IsSurrogate(r) {
-					return "", 0, fmt.Errorf("invalid unicode escape: unpaired surrogate")
-				}
-				b.WriteRune(r)
-				j += consumed
-			default:
-				return "", 0, fmt.Errorf("invalid string escape %q", input[j:j+2])
-			}
-		default:
-			if c >= utf8.RuneSelf {
-				_, size := utf8.DecodeRuneInString(input[j:])
-				if size == 1 {
-					return "", 0, fmt.Errorf("invalid UTF-8 source character")
-				}
-				b.WriteString(input[j : j+size])
-				j += size
 				continue
 			}
-			b.WriteByte(c)
-			j++
+			if esc != 'u' {
+				return "", 0, fmt.Errorf("invalid string escape %q", input[j:j+2])
+			}
+			r, consumed, err := readUnicodeEscape(input, j)
+			if err != nil {
+				return "", 0, err
+			}
+			// Combine UTF-16 surrogate pair `\uD83D\uDE00` if present.
+			if consumed == 6 && utf16.IsSurrogate(r) && j+consumed+1 < n && input[j+consumed] == '\\' && input[j+consumed+1] == 'u' {
+				r2, consumed2, err2 := readUnicodeEscape(input, j+consumed)
+				if err2 == nil && consumed2 == 6 && utf16.IsSurrogate(r2) {
+					if combined := utf16.DecodeRune(r, r2); combined != utf8.RuneError {
+						b.WriteRune(combined)
+						j += consumed + consumed2
+						continue
+					}
+				}
+			}
+			if utf16.IsSurrogate(r) {
+				return "", 0, fmt.Errorf("invalid unicode escape: unpaired surrogate")
+			}
+			b.WriteRune(r)
+			j += consumed
+		default:
+			if n-j <= 16 && c < utf8.RuneSelf {
+				b.WriteByte(c)
+				j++
+				continue
+			}
+			start := j
+			for {
+				if c >= utf8.RuneSelf {
+					_, size := utf8.DecodeRuneInString(input[j:])
+					if size == 1 {
+						return "", 0, fmt.Errorf("invalid UTF-8 source character")
+					}
+					j += size
+				} else {
+					j++
+				}
+				if j == n {
+					return "", 0, fmt.Errorf("unterminated string literal")
+				}
+				c = input[j]
+				if c == '\\' || c == '"' || c == '\n' || c == '\r' {
+					break
+				}
+			}
+			b.WriteString(input[start:j])
 		}
 	}
 	return "", 0, fmt.Errorf("unterminated string literal")
