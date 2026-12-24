@@ -89,6 +89,9 @@ func (c *Client) Exec(ctx context.Context, req *Request, opts ...RequestOption) 
 	if req == nil {
 		return Response{}, fmt.Errorf("client: nil request")
 	}
+	if err := requestContextError(ctx); err != nil {
+		return Response{}, err
+	}
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return Response{}, err
@@ -105,8 +108,15 @@ func (c *Client) Exec(ctx context.Context, req *Request, opts ...RequestOption) 
 	}
 
 	var gql Response
-	if err := json.Unmarshal(body, &gql); err != nil {
+	if err := gql.UnmarshalJSON(body); err != nil {
 		return Response{}, fmt.Errorf("decode GraphQL response (http %d): %w", httpResp.StatusCode, err)
+	}
+	if gql.Data != nil {
+		if _, ok := gql.Data.(map[string]any); !ok {
+			return Response{}, fmt.Errorf("decode GraphQL response (http %d): expected data to be an object or null, got %T", httpResp.StatusCode, gql.Data)
+		}
+	} else if !gql.DataNull && len(gql.Errors) == 0 && len(gql.Incremental) == 0 && gql.HasNext == nil {
+		return Response{}, fmt.Errorf("decode GraphQL response (http %d): missing data, errors or incremental result", httpResp.StatusCode)
 	}
 	return gql, nil
 }
@@ -117,6 +127,9 @@ func (c *Client) Exec(ctx context.Context, req *Request, opts ...RequestOption) 
 func (c *Client) PostGraphQL(ctx context.Context, body []byte, opts ...RequestOption) (*http.Response, error) {
 	if strings.TrimSpace(c.url) == "" {
 		return nil, fmt.Errorf("client: empty endpoint URL")
+	}
+	if err := requestContextError(ctx); err != nil {
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
@@ -130,6 +143,27 @@ func (c *Client) PostGraphQL(ctx context.Context, body []byte, opts ...RequestOp
 	req.Header.Set("Accept", accept)
 	for _, opt := range opts {
 		opt(req)
+		// An option can cancel the caller or attach a different request context.
+		err := ctx.Err()
+		if err == nil {
+			err = req.Context().Err()
+		}
+		if err == nil {
+			continue
+		}
+		if req.Body != nil {
+			if closeErr := req.Body.Close(); closeErr != nil {
+				return nil, fmt.Errorf("%w: close unsent request body: %w", err, closeErr)
+			}
+		}
+		return nil, err
 	}
 	return c.httpClient.Do(req)
+}
+
+func requestContextError(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("client: nil context")
+	}
+	return ctx.Err()
 }

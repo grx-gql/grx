@@ -152,6 +152,11 @@ func (t *Transport) Match(r *nethttp.Request) bool {
 // field-level failures are surfaced as HTTP 200 with the errors array
 // populated.
 func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor core.Executor) {
+	ctx := r.Context()
+	// A server deadline still needs a GraphQL error response.
+	if ctx.Err() == context.Canceled {
+		return
+	}
 	responseType := core.MediaTypeJSON
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -168,7 +173,7 @@ func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor
 	responseType, jsonAccepted := core.NegotiateResponseContentType(r.Header.Values("Accept"))
 	multipartAccepted := acceptsMultipartMixed(r)
 	if !jsonAccepted && !multipartAccepted {
-		writeRequestError(r.Context(), w, core.MediaTypeJSON, nethttp.StatusNotAcceptable, fmt.Errorf("no supported response media type in Accept header"))
+		writeRequestError(ctx, w, core.MediaTypeJSON, nethttp.StatusNotAcceptable, fmt.Errorf("no supported response media type in Accept header"))
 		return
 	}
 
@@ -178,25 +183,28 @@ func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor
 
 	if r.Method == nethttp.MethodPost && !core.IsMultipartRequest(r) {
 		if err := core.ValidatePostContentType(r); err != nil {
-			writeRequestError(r.Context(), w, responseType, nethttp.StatusUnsupportedMediaType, err)
+			writeRequestError(ctx, w, responseType, nethttp.StatusUnsupportedMediaType, err)
 			return
 		}
 	}
 
 	if max := t.config.maxRequestBytes(); max > 0 {
 		if err := limitRequestSize(w, r, max); err != nil {
-			writeRequestError(r.Context(), w, responseType, nethttp.StatusRequestEntityTooLarge, err)
+			writeRequestError(ctx, w, responseType, nethttp.StatusRequestEntityTooLarge, err)
 			return
 		}
 	}
 
 	decoded, err := decodeGraphQLHTTP(r, t.config)
+	if ctx.Err() == context.Canceled {
+		return
+	}
 	if err != nil {
 		status := nethttp.StatusBadRequest
 		if t.config.maxRequestBytes() > 0 && requestBodyTooLarge(err) {
 			status = nethttp.StatusRequestEntityTooLarge
 		}
-		writeRequestError(r.Context(), w, responseType, status, err)
+		writeRequestError(ctx, w, responseType, status, err)
 		return
 	}
 
@@ -213,12 +221,12 @@ func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor
 			case nethttp.MethodGet:
 				if kind == core.OperationMutation || kind == core.OperationSubscription {
 					w.Header().Set("Allow", nethttp.MethodPost)
-					writeRequestError(r.Context(), w, responseType, nethttp.StatusMethodNotAllowed, fmt.Errorf("HTTP GET cannot execute GraphQL %s operations", kind))
+					writeRequestError(ctx, w, responseType, nethttp.StatusMethodNotAllowed, fmt.Errorf("HTTP GET cannot execute GraphQL %s operations", kind))
 					return
 				}
 			case nethttp.MethodPost:
 				if kind == core.OperationSubscription {
-					writeRequestError(r.Context(), w, responseType, nethttp.StatusMethodNotAllowed, fmt.Errorf("GraphQL subscription operations are not supported over HTTP POST; use WebSocket or SSE"))
+					writeRequestError(ctx, w, responseType, nethttp.StatusMethodNotAllowed, fmt.Errorf("GraphQL subscription operations are not supported over HTTP POST; use WebSocket or SSE"))
 					return
 				}
 			}
@@ -230,21 +238,27 @@ func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor
 		}
 
 		if !jsonAccepted {
-			writeRequestError(r.Context(), w, responseType, nethttp.StatusNotAcceptable, fmt.Errorf("operation does not support the requested multipart response"))
+			writeRequestError(ctx, w, responseType, nethttp.StatusNotAcceptable, fmt.Errorf("operation does not support the requested multipart response"))
 			return
 		}
 
-		response := executor.Execute(r.Context(), gqlReq)
+		response := executor.Execute(ctx, gqlReq)
+		if ctx.Err() == context.Canceled {
+			return
+		}
 		t.writeGraphQLPayload(w, r, responseStatus(responseType, response), responseType, response)
 		return
 	}
 
 	if !jsonAccepted {
-		writeRequestError(r.Context(), w, responseType, nethttp.StatusNotAcceptable, fmt.Errorf("batched operations require a supported JSON response media type"))
+		writeRequestError(ctx, w, responseType, nethttp.StatusNotAcceptable, fmt.Errorf("batched operations require a supported JSON response media type"))
 		return
 	}
 	responses := make([]core.Response, len(bodies))
 	for i := range bodies {
+		if ctx.Err() == context.Canceled {
+			return
+		}
 		gqlReq := core.Request{
 			Query:         bodies[i].Query,
 			OperationName: bodies[i].OperationName,
@@ -261,7 +275,10 @@ func (t *Transport) Serve(w nethttp.ResponseWriter, r *nethttp.Request, executor
 			)}}
 			continue
 		}
-		responses[i] = executor.Execute(r.Context(), gqlReq)
+		responses[i] = executor.Execute(ctx, gqlReq)
+	}
+	if ctx.Err() == context.Canceled {
+		return
 	}
 	t.writeGraphQLBatch(w, r, nethttp.StatusOK, responseType, responses)
 }

@@ -141,6 +141,13 @@ func WithDisableIntrospection() Option {
 	}
 }
 
+// WithHideSuggestions omits optional validation hints in client responses.
+func WithHideSuggestions() Option {
+	return func(c *server.Config) {
+		c.HideSuggestions = true
+	}
+}
+
 // WithMaxHTTPRequestBytes sets a byte limit on the default GraphQL HTTP
 // transport (POST JSON body and GET URL parameters).
 func WithMaxHTTPRequestBytes(n int64) Option {
