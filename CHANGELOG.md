@@ -10,6 +10,43 @@ Published versions use section titles that match
 headings such as **`### ✨ Added`**, **`### 🐛 Fixed`**, **`### 📚 Documentation`**, … —
 see **`release-please-config.json`**). This file **`CHANGELOG.md`** is the changelog; browse it **[on GitHub](https://github.com/grx-gql/grx/blob/main/CHANGELOG.md)** (the docs site no longer duplicates it).
 
+## [0.9.2](https://github.com/grx-gql/grx/compare/v0.9.1...v0.9.2) (2026-12-16)
+
+
+### 🐛 Fixed
+
+* **exec:** reject typed nil subscription channels before streaming ([#176](https://github.com/grx-gql/grx/issues/176)) ([017467d](https://github.com/grx-gql/grx/commit/017467d0e8de33c9c3e70c6745c08dd5cb6c6381))
+* **http:** stop dispatching canceled requests and batch operations ([#164](https://github.com/grx-gql/grx/issues/164)) ([67cc27e](https://github.com/grx-gql/grx/commit/67cc27ed974d250cff967c0528a0da636d9c30e5))
+* **redis:** resolve the root module for external consumers ([#233](https://github.com/grx-gql/grx/issues/233)) ([407ef84](https://github.com/grx-gql/grx/commit/407ef84882024ffc3ea91e0720813f2506bc15ef))
+
+## [0.9.1](https://github.com/grx-gql/grx/compare/v0.9.0...v0.9.1) (2026-12-16)
+
+
+### 🐛 Fixed
+
+* **ci:** select current Go patch releases for test jobs ([#137](https://github.com/grx-gql/grx/issues/137)) ([8b765a2](https://github.com/grx-gql/grx/commit/8b765a24c6eacd37437a4b33b7eee7c481068f48))
+* **client:** skip encoding and dispatch for canceled requests ([#166](https://github.com/grx-gql/grx/issues/166)) ([f987108](https://github.com/grx-gql/grx/commit/f9871088389b1ab73ef968aabb6d9cc40d3c5a27))
+* **docs:** align Fumadocs packages and load the MDX 16 table of contents ([#148](https://github.com/grx-gql/grx/issues/148)) ([a324df2](https://github.com/grx-gql/grx/commit/a324df2f51a18e4083f70db35b7a0c7c882ef8b0))
+* **docs:** update the preview server to remove flagged dependencies ([#132](https://github.com/grx-gql/grx/issues/132)) ([d6855d7](https://github.com/grx-gql/grx/commit/d6855d7a1cee68fa054614277a8130e3fb2e68c7))
+* **docs:** update transitive semver to 7.8.6 ([#157](https://github.com/grx-gql/grx/issues/157)) ([618a4a0](https://github.com/grx-gql/grx/commit/618a4a085329592b26342fa825fbb51bebfbcc6a))
+* **pubsub:** skip in-memory subscriptions for canceled contexts ([#229](https://github.com/grx-gql/grx/issues/229)) ([f37285f](https://github.com/grx-gql/grx/commit/f37285f6bdf67ccbb5cac1d9957c42027a60aaa0))
+* **schema:** bind list arguments to fixed-size Go arrays ([#146](https://github.com/grx-gql/grx/issues/146)) ([3f75e33](https://github.com/grx-gql/grx/commit/3f75e3352b115d577b17cfecc15f4fccec761d35))
+* **schema:** return concrete resolver errors without a reflection panic ([#192](https://github.com/grx-gql/grx/issues/192)) ([914bac5](https://github.com/grx-gql/grx/commit/914bac58ef2e38446aaa50acde15c660265118cf))
+* **sse:** avoid copying the active counter during request matching ([#227](https://github.com/grx-gql/grx/issues/227)) ([1b92351](https://github.com/grx-gql/grx/commit/1b92351daa207183e3ef6c9ca76b3b17d35de6ed))
+
+
+### 🧹 Chores
+
+* **deps:** bump actions/setup-go from 7.0.0 to 7.1.0 ([#119](https://github.com/grx-gql/grx/issues/119)) ([550f7e2](https://github.com/grx-gql/grx/commit/550f7e24dab35aed0149e383f83c3bdd0ff5a8f0))
+* **deps:** bump actions/setup-node from 7.1.0 to 7.2.0 ([#123](https://github.com/grx-gql/grx/issues/123)) ([9210c01](https://github.com/grx-gql/grx/commit/9210c015cd999d5575f5910cea2bdb2277a025cc))
+* **deps:** bump cn from 0.5.1 to 0.5.2 in /docs ([#114](https://github.com/grx-gql/grx/issues/114)) ([0c73f0d](https://github.com/grx-gql/grx/commit/0c73f0da6a391e7524a626e4155eac9804cfaad6))
+* **deps:** bump github.com/alicebob/miniredis/v2 in /pubsub/redis ([#122](https://github.com/grx-gql/grx/issues/122)) ([e599653](https://github.com/grx-gql/grx/commit/e5996539fbf7bcbd90c57d795fe536788b145fd4))
+* **deps:** bump github.com/gin-contrib/cors in /integration/cors ([#113](https://github.com/grx-gql/grx/issues/113)) ([f04ab48](https://github.com/grx-gql/grx/commit/f04ab48123dcd30b2b827656863cc1ce4e04bfbb))
+* **deps:** bump github.com/graph-gophers/graphql-go in /benchmark ([#120](https://github.com/grx-gql/grx/issues/120)) ([6bb3724](https://github.com/grx-gql/grx/commit/6bb3724c3f91fb36e2b4010645ee897c6260baf2))
+* **deps:** bump github.com/redis/go-redis/v9 in /pubsub/redis ([#121](https://github.com/grx-gql/grx/issues/121)) ([00fb67d](https://github.com/grx-gql/grx/commit/00fb67df4a558acca9c2fe4cf6e8445d28b39d28))
+* **deps:** bump googleapis/release-please-action from 5.0.0 to 5.0.2 ([#124](https://github.com/grx-gql/grx/issues/124)) ([37cb83f](https://github.com/grx-gql/grx/commit/37cb83f6a0f08e6c87dd8524c85861d8067713ea))
+* **deps:** bump lucide-react from 1.69.0 to 1.91.0 in /docs ([#116](https://github.com/grx-gql/grx/issues/116)) ([521d57b](https://github.com/grx-gql/grx/commit/521d57b48e8ab03b1f4a7624000b6e2c26d94d94))
+
 ## [0.9.0](https://github.com/grx-gql/grx/compare/v0.8.3...v0.9.0) (2026-11-10)
 
 

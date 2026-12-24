@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -234,8 +235,8 @@ func (b *Builder) registerEnums(configs []EnumConfig) error {
 		enumType := &Enum{
 			TypeName:    config.Name,
 			Values:      make([]EnumValue, 0, len(config.Values)),
-			valueByName: map[string]any{},
-			nameByValue: map[string]string{},
+			valueByName: make(map[string]any, len(config.Values)),
+			nameByValue: make(map[any]string, len(config.Values)),
 		}
 		for _, value := range config.Values {
 			enumType.Values = append(enumType.Values, EnumValue{Name: value.Name})
@@ -389,9 +390,7 @@ func (b *Builder) buildMethodField(receiver any, method reflect.Method) (*Field,
 		Type:       outputType,
 		Args:       args,
 		ArgsByName: inputValueMap(args),
-		Resolver: func(ctx context.Context, params ResolveParams) (any, error) {
-			return b.callResolver(ctx, receiver, method, argsType, params.Args)
-		},
+		Resolver:   b.methodResolver(receiver, method, argsType),
 	}
 
 	return field, nil
@@ -423,25 +422,39 @@ func resolverArgsType(method reflect.Method) (reflect.Type, error) {
 	return argsType, nil
 }
 
-func (b *Builder) callResolver(ctx context.Context, receiver any, method reflect.Method, argsType reflect.Type, args map[string]any) (any, error) {
-	values := []reflect.Value{reflect.ValueOf(receiver)}
-	if method.Type.NumIn() > 1 && method.Type.In(1) == reflect.TypeOf((*context.Context)(nil)).Elem() {
-		values = append(values, reflect.ValueOf(ctx))
-	}
-	if argsType != nil {
-		argValue, err := b.buildArgs(argsType, args)
-		if err != nil {
-			return nil, err
+func (b *Builder) methodResolver(receiver any, method reflect.Method, argsType reflect.Type) Resolver {
+	root := reflect.ValueOf(receiver)
+	call := method.Func
+	arity := method.Type.NumIn()
+	hasContext := arity == 3 || arity == 2 && argsType == nil
+	// A concrete error such as a struct is an error even at its zero value.
+	var nilableError bool
+	if method.Type.NumOut() == 2 {
+		switch method.Type.Out(1).Kind() {
+		case reflect.Interface, reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+			nilableError = true
 		}
-		values = append(values, argValue)
 	}
 
-	results := method.Func.Call(values)
-	if len(results) == 2 && !results[1].IsNil() {
-		return nil, results[1].Interface().(error)
-	}
+	return func(ctx context.Context, params ResolveParams) (any, error) {
+		values := [3]reflect.Value{root}
+		if hasContext {
+			values[1] = reflect.ValueOf(ctx)
+		}
+		if argsType != nil {
+			args, err := b.buildArgs(argsType, params.Args)
+			if err != nil {
+				return nil, err
+			}
+			values[arity-1] = args
+		}
 
-	return results[0].Interface(), nil
+		results := call.Call(values[:arity])
+		if len(results) == 2 && (!nilableError || !results[1].IsNil()) {
+			return nil, results[1].Interface().(error)
+		}
+		return results[0].Interface(), nil
+	}
 }
 
 func (b *Builder) buildArgs(argsType reflect.Type, args map[string]any) (reflect.Value, error) {
@@ -547,16 +560,21 @@ func (b *Builder) setValue(target reflect.Value, raw any) error {
 		if !ok {
 			return fmt.Errorf("cannot assign %T to %s", raw, target.Type().String())
 		}
-		elemType := target.Type().Elem()
-		slice := reflect.MakeSlice(target.Type(), len(list), len(list))
+		var items reflect.Value
+		if target.Kind() == reflect.Slice {
+			items = reflect.MakeSlice(target.Type(), len(list), len(list))
+		} else {
+			if len(list) != target.Len() {
+				return fmt.Errorf("expected %d items for %s, got %d", target.Len(), target.Type(), len(list))
+			}
+			items = reflect.New(target.Type()).Elem()
+		}
 		for index, item := range list {
-			elem := reflect.New(elemType).Elem()
-			if err := b.setValue(elem, item); err != nil {
+			if err := b.setValue(items.Index(index), item); err != nil {
 				return err
 			}
-			slice.Index(index).Set(elem)
 		}
-		target.Set(slice)
+		target.Set(items)
 		return nil
 	}
 
@@ -987,15 +1005,19 @@ func (b *Builder) parseDefaultValue(goType reflect.Type, raw string) (any, error
 	case reflect.String:
 		return raw, nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		value, err := strconv.ParseInt(raw, 10, 64)
+		// GraphQL Int is signed 32-bit even when the Go field is wider.
+		value, err := strconv.ParseInt(raw, 10, min(32, baseType.Bits()))
 		if err != nil {
 			return nil, err
 		}
 		return reflect.ValueOf(value).Convert(baseType).Interface(), nil
 	case reflect.Float32, reflect.Float64:
-		value, err := strconv.ParseFloat(raw, 64)
+		value, err := strconv.ParseFloat(raw, baseType.Bits())
 		if err != nil {
 			return nil, err
+		}
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil, fmt.Errorf("Float default %q must be finite", raw)
 		}
 		return reflect.ValueOf(value).Convert(baseType).Interface(), nil
 	case reflect.Bool:

@@ -45,13 +45,32 @@ func TestSchemaTypeHelpersAndResolution(t *testing.T) {
 	}
 }
 
+func TestEnumValueKeys(t *testing.T) {
+	type code int
+	pinned := code(7)
+	values := map[any]string{
+		enumValueKey(&pinned):          "PINNED",
+		enumValueKey(code(7)):          "CODE",
+		enumValueKey(7):                "INT",
+		enumValueKey([]int{7}):         "LIST",
+		enumValueKey("[]int:[]int{7}"): "STRING",
+	}
+	if len(values) != 5 || values[enumValueKey([]int{7})] != "LIST" {
+		t.Fatalf("enum keys = %#v", values)
+	}
+	enum := &Enum{nameByValue: values}
+	if name, err := enum.Serialize(&pinned); err != nil || name != "PINNED" {
+		t.Fatalf("registered pointer = %v %v", name, err)
+	}
+}
+
 func TestEnumParseSerializeBranches(t *testing.T) {
 	enum := &Enum{
 		TypeName: "Role",
 		valueByName: map[string]any{
 			"ADMIN": coverAdmin,
 		},
-		nameByValue: map[string]string{
+		nameByValue: map[any]string{
 			enumValueKey(coverAdmin): "ADMIN",
 		},
 	}
@@ -66,6 +85,14 @@ func TestEnumParseSerializeBranches(t *testing.T) {
 	}
 	if serialized, err := enum.Serialize(coverAdmin); err != nil || serialized != "ADMIN" {
 		t.Fatalf("serialize = %#v %v", serialized, err)
+	}
+	var absent *coverRole
+	if got, err := enum.Serialize(&absent); err != nil || got != nil {
+		t.Fatalf("absent role = %#v %v", got, err)
+	}
+	invalid := coverRole("MISSING")
+	if _, err := enum.Serialize(&invalid); err == nil {
+		t.Fatal("expected invalid enum pointer error")
 	}
 	if _, err := enum.Serialize("USER"); err == nil {
 		t.Fatal("expected invalid enum output")

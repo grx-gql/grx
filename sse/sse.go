@@ -13,6 +13,7 @@ import (
 // Transport streams GraphQL subscription responses over Server-Sent Events.
 // It is safe to share across requests.
 type Transport struct {
+	requestMatcher
 	config Config
 	active int64
 }
@@ -55,8 +56,12 @@ func (t *Transport) ApplyServerLimits(maxRequestBytes int64, maxVariableBytes in
 	}
 }
 
+// Match is stateless. Give it a zero-size receiver so routing never copies
+// the active counter while Serve updates it.
+type requestMatcher struct{}
+
 // Match reports whether r is asking for a text/event-stream response.
-func (Transport) Match(r *http.Request) bool {
+func (requestMatcher) Match(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		return false
 	}

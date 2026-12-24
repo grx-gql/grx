@@ -21,9 +21,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go-version }}
+          check-latest: true
 
       - name: Test
         run: go test -race ./...
@@ -32,19 +33,30 @@ jobs:
         run: env COVER_MIN=90 ./scripts/cover-lib.sh
 
       - name: Set up Go for Redis module
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: pubsub/redis/go.mod
+          go-version: "1.26.x"
+          check-latest: true
           cache-dependency-path: pubsub/redis/go.sum
 
       - name: Test Redis module
         working-directory: pubsub/redis
         run: go test -race -coverprofile=/tmp/grx-redis-coverage.out ./...
 
+      - name: Build Redis backend as an external consumer
+        if: strategy.job-index == 0
+        run: |
+          cd "$(mktemp -d)"
+          go mod init example.org/redis-consumer
+          module=github.com/grx-gql/grx/pubsub/redis
+          go mod edit -require="$module@v0.0.0" -replace="$module=$GITHUB_WORKSPACE/pubsub/redis"
+          go build -mod=mod "$module"
+
       - name: Set up Go for CORS integrations
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: integration/cors/go.mod
+          go-version: "1.26.x"
+          check-latest: true
           cache-dependency-path: integration/cors/go.sum
 
       - name: Test external CORS integrations

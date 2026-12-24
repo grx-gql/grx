@@ -94,6 +94,45 @@ func (s *seqExecutor) OperationKind(req core.Request) (core.OperationKind, error
 	return core.OperationQuery, nil
 }
 
+type cancelingExecutor struct {
+	seqExecutor
+	cancel context.CancelFunc
+}
+
+func (e *cancelingExecutor) Execute(ctx context.Context, req core.Request) core.Response {
+	e.cancel()
+	return e.seqExecutor.Execute(ctx, req)
+}
+
+func TestTransportStopsOnCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		body      string
+		wantCalls int
+	}{
+		{"already canceled", `{"query":"{a}"}`, 0},
+		{"during execution", `{"query":"{a}"}`, 1},
+		{"during batch", `[{"query":"{a}"},{"query":"{b}"}]`, 1},
+		{"last batch item", `[{"query":"{a}"}]`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.wantCalls == 0 {
+				cancel()
+			}
+			ex := &cancelingExecutor{cancel: cancel}
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/graphql", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			New().Serve(rec, req, ex)
+			if ex.step != tc.wantCalls || rec.Body.Len() != 0 {
+				t.Fatalf("executed %d operations, body %q", ex.step, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestTransportServeExecutesJSONBatch(t *testing.T) {
 	ex := &seqExecutor{}
 	tr := New()

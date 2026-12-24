@@ -90,16 +90,26 @@ func (m *memoryPubSub) Publish(_ context.Context, topic string, payload []byte) 
 }
 
 // Subscribe registers a consumer on topic until ctx is cancelled or
-// [memoryPubSub.Close] is called.
+// [memoryPubSub.Close] is called. A context that has already ended
+// receives a closed channel without registering a subscriber.
 func (m *memoryPubSub) Subscribe(ctx context.Context, topic string) (<-chan pubsub.Message, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
+	done := ctx.Done()
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return nil, pubsub.ErrClosed
+	}
+	select {
+	case <-done:
+		m.mu.Unlock()
+		ch := make(chan pubsub.Message)
+		close(ch)
+		return ch, nil
+	default:
 	}
 	id := m.nextID.Add(1)
 	subCtx, cancel := context.WithCancel(ctx)

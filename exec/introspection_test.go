@@ -35,6 +35,9 @@ func TestIntrospectionLiteralFormattingBranches(t *testing.T) {
 		{idType, "x", `"x"`},
 		{enumType, "RAW", "RAW"},
 		{&schema.List{OfType: intType}, []int{1, 2}, "[1, 2]"},
+		{&schema.List{OfType: intType}, 3, "[3]"},
+		{&schema.List{OfType: &schema.List{OfType: stringType}}, "one", `[["one"]]`},
+		{&schema.List{OfType: inputType}, map[string]any{"name": "Ada"}, `[{name: "Ada"}]`},
 		{inputType, map[string]any{"name": "Ada", "ids": []string{"1", "2"}}, `{ids: ["1", "2"], name: "Ada"}`},
 		{&schema.NonNull{OfType: stringType}, "Ada", `"Ada"`},
 	}
@@ -310,6 +313,28 @@ func TestIntrospectionBuiltinDirectives(t *testing.T) {
 	}
 	if !names["skip"] || !names["include"] {
 		t.Fatalf("expected skip and include directives, got %#v", names)
+	}
+}
+
+func TestStringDefaultEscapesRoundTrip(t *testing.T) {
+	const value = "a\x00\a\v\x1f\x7f\n\"\\雪"
+	s, err := ParseSDL(`type Query { f(s: String = "a\u0000\u0007\u000B\u001F\u007F\n\"\\雪"): String }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed := schema.PrintSDL(s)
+	restored, err := ParseSDL(printed)
+	if err != nil {
+		t.Errorf("cannot parse printed default: %v\n%s", err, printed)
+	} else if got := restored.Query.Fields["f"].Args[0].DefaultValue; got != value {
+		t.Errorf("default = %q, want %q", got, value)
+	}
+	for _, typ := range []string{"String", "ID", "Custom"} {
+		literal, ok := formatGraphQLScalarLiteral(typ, value)
+		got, _, err := readString(literal, 0)
+		if !ok || err != nil || got != value {
+			t.Errorf("%s default %s decoded as %q: %v", typ, literal, got, err)
+		}
 	}
 }
 
