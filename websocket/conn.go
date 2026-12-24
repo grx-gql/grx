@@ -466,15 +466,13 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 	}
 
 	if _, err := c.conn.Write(header); err != nil {
-		c.markClosed()
-		return err
+		return c.failWrite(err)
 	}
 	if length == 0 {
 		return nil
 	}
 	if _, err := c.conn.Write(payload); err != nil {
-		c.markClosed()
-		return err
+		return c.failWrite(err)
 	}
 	return nil
 }
@@ -499,6 +497,15 @@ func (c *Conn) isClosed() bool {
 	c.closedMu.Lock()
 	defer c.closedMu.Unlock()
 	return c.closed
+}
+
+// A partial frame cannot be retried. Close the socket to wake the
+// dispatcher even when the peer sends no more frames.
+func (c *Conn) failWrite(writeErr error) error {
+	if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		return errors.Join(writeErr, err)
+	}
+	return writeErr
 }
 
 // Close terminates the underlying network connection.
