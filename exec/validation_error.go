@@ -8,17 +8,11 @@ import (
 
 // validationError is a graphql-js-style validation failure with source location.
 type validationError struct {
-	message       string
-	selectionHint string
-	locations     []core.Location
+	message   string
+	locations []core.Location
 }
 
-func (e validationError) Error() string {
-	if e.selectionHint == "" {
-		return e.message
-	}
-	return e.message + ` Did you mean "` + e.selectionHint + ` { ... }"?`
-}
+func (e validationError) Error() string { return e.message }
 
 func (e validationError) GraphQLLocations() []core.Location { return e.locations }
 

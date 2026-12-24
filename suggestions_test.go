@@ -75,3 +75,28 @@ func TestHideSuggestionsHTTP(t *testing.T) {
 		t.Fatalf("validation error = %+v", issue)
 	}
 }
+
+func BenchmarkMissingSubfields(b *testing.B) {
+	s, err := exec.ParseSDL(`type Query { user: User } type User { name: String }`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		e    *exec.Executor
+	}{
+		{"default", exec.New(s, nil)},
+		{"hidden", exec.New(s, nil, exec.WithHideSuggestions())},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			req := core.Request{Query: "{ user }"}
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := tc.e.Execute(ctx, req); len(got.Errors) != 1 {
+					b.Fatal(got)
+				}
+			}
+		})
+	}
+}
