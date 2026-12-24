@@ -101,6 +101,7 @@ type sdlDef struct {
 	args        []sdlArgDef
 	kind        string // "scalar","type","interface","union","enum","input","schema","directive"
 	isExtend    bool
+	described   bool
 	name        string
 	description string
 	fields      []sdlFieldDef
@@ -135,7 +136,8 @@ func (p *sdlParser) parse() (*schema.Schema, error) {
 func (p *sdlParser) parseDefinition() (sdlDef, error) {
 	// Optional leading description (block string or regular string).
 	description := ""
-	if p.peek().kind == tokenString {
+	described := p.peek().kind == tokenString
+	if described {
 		description = p.next().value
 	}
 
@@ -164,7 +166,9 @@ func (p *sdlParser) parseDefinition() (sdlDef, error) {
 	case "input":
 		return p.parseInputDef(description, isExtend)
 	case "schema":
-		return p.parseSchemaDef(description, isExtend)
+		def, err := p.parseSchemaDef(description, isExtend)
+		def.described = described
+		return def, err
 	case "directive":
 		return p.parseDirectiveDef(description)
 	default:
@@ -772,6 +776,10 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 	// First check for explicit schema definition.
 	for _, def := range defs {
 		if def.kind == "schema" {
+			if def.described && !def.isExtend {
+				description := def.description
+				s.Description = &description
+			}
 			s.Directives = append(s.Directives, appliedSDLDirectives(def.directives)...)
 			if def.schemaQuery != "" {
 				t, ok := types[def.schemaQuery]
