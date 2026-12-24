@@ -51,3 +51,15 @@ func BenchmarkEscapedStringList(b *testing.B) {
 		}
 	}
 }
+
+func TestDenseEscapesWithLongSuffix(t *testing.T) {
+	body := strings.Repeat(`\"`, 2048) + `\n\u0061\\\/`
+	doc := `"` + body + `"` + strings.Repeat(" ", 1<<20)
+	got, end, err := readString(doc, 0)
+	if err != nil || end != len(body)+2 || got != strings.Repeat(`"`, 2048)+"\na\\/" {
+		t.Fatalf("decoded %d bytes at %d, error %v", len(got), end, err)
+	}
+	if size := escapedStringSize(doc[1:], 0); size > len(body) {
+		t.Fatalf("reserved %d bytes", size)
+	}
+}
