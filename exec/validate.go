@@ -20,6 +20,7 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 	errs = append(errs, validateLoneAnonymousOperation(bundle)...)
 	errs = append(errs, validateFragmentDefinitions(s, bundle)...)
 	usedFragments := make(map[string]bool)
+	labels := make(map[string]core.Location)
 	for _, op := range bundle.operations {
 		reachable := usedFragments
 		if len(bundle.operations) > 1 {
@@ -36,7 +37,8 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 			errs = append(errs, validateVariables(op, bundle.fragments, reachable)...)
 		}
 		errs = append(errs, validateVariableDefinitions(s, op)...)
-		errs = append(errs, validateDeferStreamLabels(op)...)
+		errs = append(errs, validateRootIncrementalDirectives(op)...)
+		errs = walkDeferStreamLabels(op.Selections, labels, errs)
 		root, rootErr := rootObjectForKind(s, op.Kind)
 		if rootErr != nil {
 			errs = append(errs, newValidationError(op.Location, "%s", rootErr.Error()))
@@ -48,6 +50,7 @@ func ValidateDocument(s *schema.Schema, bundle documentBundle, _ document) []val
 		errs = append(errs, validateSelections(s, root, op.Selections, bundle.fragments, usedFragments, nil, root.Name(), variableScope{Types: op.VariableTypes, Definitions: op.VariableDefinitions})...)
 	}
 	for name, fragment := range bundle.fragments {
+		errs = walkDeferStreamLabels(fragment.Selections, labels, errs)
 		if !usedFragments[name] {
 			errs = append(errs, newValidationError(locationForOffset(bundle.source, fragment.NameOffset), `Fragment "%s" is never used.`, name))
 		}
@@ -500,10 +503,7 @@ func validateVariableDefinitions(s *schema.Schema, op document) []validationErro
 	return errs
 }
 
-// validateDeferStreamLabels enforces that @defer/@stream labels are unique
-// across the document and that the directives are not applied to root fields of
-// mutation or subscription operations.
-func validateDeferStreamLabels(op document) []validationError {
+func validateRootIncrementalDirectives(op document) []validationError {
 	var errs []validationError
 
 	if op.Kind == operationMutation || op.Kind == operationSubscription {
@@ -518,46 +518,36 @@ func validateDeferStreamLabels(op document) []validationError {
 			}
 		}
 	}
-
-	// labels is allocated lazily so documents without @defer/@stream labels
-	// (the common case) add no allocations on the validation hot path.
-	var labels map[string]bool
-	errs = walkDeferStreamLabels(op.Selections, &labels, errs)
-	for _, fd := range op.Fragments {
-		if fd != nil {
-			errs = walkDeferStreamLabels(fd.Selections, &labels, errs)
-		}
-	}
 	return errs
 }
 
-func walkDeferStreamLabels(sels []selection, labels *map[string]bool, errs []validationError) []validationError {
-	for _, sel := range sels {
-		for _, label := range deferStreamLabels(sel.Directives) {
-			if *labels == nil {
-				*labels = make(map[string]bool)
+// Check literal labels at their declaration, independent of runtime conditions.
+// Fragment bodies are visited once per document, never through spreads.
+func walkDeferStreamLabels(sels []selection, labels map[string]core.Location, errs []validationError) []validationError {
+	for i := range sels {
+		sel := &sels[i]
+		for _, d := range sel.Directives {
+			if d.Name != "defer" && d.Name != "stream" {
+				continue
 			}
-			if (*labels)[label] {
-				errs = append(errs, newValidationError(sel.Location,
-					`Defer/Stream directive label "%s" must be unique.`, label))
+			label, ok := d.Args["label"].(string)
+			if !ok {
+				continue
+			}
+			if first, exists := labels[label]; exists {
+				errs = append(errs, validationError{
+					message:   fmt.Sprintf(`Defer/Stream directive label "%s" must be unique.`, label),
+					locations: []core.Location{first, sel.Location},
+				})
 			} else {
-				(*labels)[label] = true
+				labels[label] = sel.Location
 			}
 		}
-		errs = walkDeferStreamLabels(sel.Selections, labels, errs)
+		if len(sel.Selections) != 0 {
+			errs = walkDeferStreamLabels(sel.Selections, labels, errs)
+		}
 	}
 	return errs
-}
-
-func deferStreamLabels(dirs []directive) []string {
-	var out []string
-	if active, label := deferDirective(dirs); active && label != "" {
-		out = append(out, label)
-	}
-	if active, _, label := streamDirective(dirs); active && label != "" {
-		out = append(out, label)
-	}
-	return out
 }
 
 // validateInputValue checks a literal (non-variable) argument or input value
