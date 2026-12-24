@@ -671,17 +671,19 @@ func (e *Executor) completeValue(ctx context.Context, fieldType schema.Type, val
 		}
 		return serialized, nil
 	case *schema.Scalar:
-		serialized, err := typed.Serialize(value)
+		serialized := value
+		var err error
+		if typed.HasSerializer() {
+			serialized, err = e.serializeCustomScalar(ctx, typed, value)
+		}
+		if err == nil {
+			serialized, err = coerceBuiltInScalar(typed.TypeName, serialized)
+		}
 		if err != nil {
 			e.notifyError(ctx, err)
 			return nil, []core.Error{newFieldError(e.maskError(err, true).Error(), path, core.Location{})}
 		}
-		coerced, err := coerceBuiltInScalar(typed.TypeName, serialized)
-		if err != nil {
-			e.notifyError(ctx, err)
-			return nil, []core.Error{newFieldError(e.maskError(err, true).Error(), path, core.Location{})}
-		}
-		return coerced, nil
+		return serialized, nil
 	default:
 		coerced, err := coerceBuiltInScalarOutput(value)
 		if err != nil {
@@ -690,6 +692,18 @@ func (e *Executor) completeValue(ctx context.Context, fieldType schema.Type, val
 		}
 		return coerced, nil
 	}
+}
+
+func (e *Executor) serializeCustomScalar(ctx context.Context, scalar *schema.Scalar, value any) (result any, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("panic serializing scalar %s: %v", scalar.Name(), recovered)
+			if len(e.Plugins) != 0 {
+				e.notifyError(ctx, fmt.Errorf("panic stack: %s", debug.Stack()))
+			}
+		}
+	}()
+	return scalar.Serialize(value)
 }
 
 func (e *Executor) completeObjectValue(ctx context.Context, object *schema.Object, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (any, []core.Error) {
