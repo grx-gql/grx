@@ -186,7 +186,7 @@ func (e *Executor) completeListStreamed(ctx context.Context, itemType schema.Typ
 		items = append(items, item)
 		if len(itemErrors) > 0 {
 			errs = append(errs, itemErrors...)
-			if item == nil && !isNullableGraphQLType(itemType) {
+			if item == nil && e.propagates(ctx, itemType) {
 				return nil, errs
 			}
 		}
@@ -306,7 +306,7 @@ func (e *Executor) runIncrementalWork(ctx context.Context, item incrementalWork)
 		payload.Items = []any{value}
 		if value == nil {
 			nullPath := item.path
-			if !isNullableGraphQLType(item.itemType) {
+			if e.propagates(ctx, item.itemType) {
 				payload.Items = nil
 				payload.ItemsNull = true
 				nullPath = item.path[:len(item.path)-1]

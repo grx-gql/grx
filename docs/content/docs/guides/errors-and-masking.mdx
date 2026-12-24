@@ -33,6 +33,30 @@ For CRUD ergonomics expose **`MutationResult { ok user userErrors validationErro
 
 </Callout>
 
+## Experimental partial data
+
+By default a non-null field failure nulls its nearest nullable parent.
+To let clients keep successful siblings, enable
+`grx.WithExperimentalDisableErrorPropagation()`,
+`server.Config.ExperimentalDisableErrorPropagation` or the corresponding
+`exec.WithExperimentalDisableErrorPropagation()` option. Each operation must
+also request the behavior.
+
+```graphql
+query @experimental_disableErrorPropagation {
+  user { id displayName }
+}
+```
+
+If `displayName: String!` fails, this response can contain a null display name
+alongside the ID. Clients must tolerate null even at non-null positions.
+Errors still carry their paths. Masking and request validation are unchanged.
+Without the directive, ordinary propagation applies.
+
+This follows [GraphQL.js 17.0.0](https://github.com/graphql/graphql-js/blob/c7e494ad58d9aaef49a9174d886b1f322311d77f/src/type/directives.ts#L469-L478).
+The directive takes no arguments and can appear once on a query, mutation or
+subscription. The policy also applies to deferred data and streamed items.
+
 ## See also
 
 - **[Resolver semantics](/concepts/resolvers#errors)**  -  **`core.Error` examples

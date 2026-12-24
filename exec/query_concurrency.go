@@ -55,7 +55,7 @@ func (e *Executor) executeParallelQuery(ctx context.Context, root *schema.Object
 	for index, result := range results {
 		errors = append(errors, result.errors...)
 		if len(result.errors) > 0 && result.value == nil {
-			if field := root.Fields[flat[index].Name]; field != nil && !isNullableGraphQLType(field.Type) {
+			if field := root.Fields[flat[index].Name]; field != nil && e.propagates(ctx, field.Type) {
 				nullRoot = true
 			}
 		}
