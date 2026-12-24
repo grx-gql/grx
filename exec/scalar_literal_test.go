@@ -174,3 +174,29 @@ func TestCompositeLiteralConversionError(t *testing.T) {
 	req.Variables = map[string]any{"v": []any{}}
 	assertScopedVariableResponse(t, e, req, `{"data":{"take":"{inner: []}"}}`)
 }
+
+type literalPair [2]byte
+type literalPairQuery struct{}
+
+func (literalPairQuery) Echo(args struct{ Code literalPair }) string {
+	return string(args.Code[:])
+}
+
+func TestLiteralSliceToArrayLength(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: literalPairQuery{}, Scalars: []schema.ScalarConfig{{
+		Name: "Pair", Type: literalPair{},
+		Parse: func(raw any) (any, error) { return []byte(raw.(string)), nil },
+		ParseLiteral: func(node schema.Literal) (any, error) {
+			return []byte(node.(schema.StringLiteral)), nil
+		},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil)
+	short := e.Execute(t.Context(), core.Request{Query: `{ echo(code: "a") }`})
+	if short.Data != nil || len(short.Errors) != 1 || short.Errors[0].Extensions["code"] != "GRAPHQL_VALIDATION_FAILED" {
+		t.Fatalf("expected a validation error for a short slice, got %+v", short)
+	}
+	assertScopedVariableResponse(t, e, core.Request{Query: `{ echo(code: "ab") }`}, `{"data":{"echo":"ab"}}`)
+}
