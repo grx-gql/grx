@@ -486,17 +486,19 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 // A control frame carries up to 125 bytes plus its two-byte header.
 var closeFrames = sync.Pool{New: func() any { return new([127]byte) }}
 
-// A leading byte determines the valid range of the second byte. Restrict
-// that range for overlong encodings, surrogates and values above U+10FFFF.
-var utf8SecondByte = func() [256]struct{ min, max byte } {
-	var ranges [256]struct{ min, max byte }
-	for i := 0xc2; i <= 0xf4; i++ {
+const firstThreeByte = 0xe0
+
+// For three- and four-byte sequences the leading byte limits the second
+// byte. Exclude overlong encodings, surrogates and values above U+10FFFF.
+var utf8SecondByte = func() [0xf5 - firstThreeByte]struct{ min, max byte } {
+	var ranges [0xf5 - firstThreeByte]struct{ min, max byte }
+	for i := range ranges {
 		ranges[i].min, ranges[i].max = 0x80, 0xbf
 	}
-	ranges[0xe0].min = 0xa0
-	ranges[0xed].max = 0x9f
-	ranges[0xf0].min = 0x90
-	ranges[0xf4].max = 0x8f
+	ranges[0].min = 0xa0
+	ranges[0xed-firstThreeByte].max = 0x9f
+	ranges[0xf0-firstThreeByte].min = 0x90
+	ranges[0xf4-firstThreeByte].max = 0x8f
 	return ranges
 }()
 
@@ -509,27 +511,27 @@ func sanitizeReason(reason string) string {
 	}
 	for i := 0; i < len(reason); {
 		c := reason[i]
-		if c < utf8.RuneSelf {
-			i++
-			continue
-		}
-		if c < 0xc2 || c > 0xf4 || i+1 >= len(reason) {
-			return reason[:i]
-		}
-		r := utf8SecondByte[c]
-		if next := reason[i+1]; next < r.min || next > r.max {
-			return reason[:i]
-		}
 		switch {
-		case c < 0xe0:
-			i += 2
-		case c < 0xf0:
-			if i+2 >= len(reason) || reason[i+2]&0xc0 != 0x80 {
+		case c < utf8.RuneSelf:
+			i++
+		case c < firstThreeByte:
+			if c < 0xc2 || i+1 >= len(reason) || reason[i+1]&0xc0 != 0x80 {
 				return reason[:i]
 			}
-			i += 3
+			i += 2
 		default:
-			if i+3 >= len(reason) || binary.BigEndian.Uint16([]byte(reason[i+2:i+4]))&0xc0c0 != 0x8080 {
+			if c > 0xf4 || i+2 >= len(reason) {
+				return reason[:i]
+			}
+			r := utf8SecondByte[c-firstThreeByte]
+			if next := reason[i+1]; next < r.min || next > r.max || reason[i+2]&0xc0 != 0x80 {
+				return reason[:i]
+			}
+			if c < 0xf0 {
+				i += 3
+				continue
+			}
+			if i+3 >= len(reason) || reason[i+3]&0xc0 != 0x80 {
 				return reason[:i]
 			}
 			i += 4
