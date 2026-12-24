@@ -1108,7 +1108,8 @@ func blockStringValue(raw string) string {
 		if isBlankLine(raw) {
 			return ""
 		}
-		return raw
+		// Descriptions and default values may outlive the source document.
+		return strings.Clone(raw)
 	}
 	lines := splitBlockStringLines(raw)
 
@@ -1141,6 +1142,10 @@ func blockStringValue(raw string) string {
 	}
 	for len(lines) > 0 && isBlankLine(lines[len(lines)-1]) {
 		lines = lines[:len(lines)-1]
+	}
+	// Join returns its input unchanged for just one remaining line.
+	if len(lines) == 1 {
+		return strings.Clone(lines[0])
 	}
 	return strings.Join(lines, "\n")
 }

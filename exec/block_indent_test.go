@@ -1,6 +1,10 @@
 package exec
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"unsafe"
+)
 
 func TestBlockStringIndentOnBlankLines(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
@@ -35,6 +39,19 @@ func TestBlockStringDelimiterAndEncoding(t *testing.T) {
 	for _, s := range []string{`"""no end`, `"""a \"""`, `"""\"""` + "\xff" + `"""`} {
 		if _, _, err := readBlockString(s, 0); err == nil {
 			t.Errorf("accepted %q", s)
+		}
+	}
+}
+
+func TestBlockStringDoesNotRetainDocument(t *testing.T) {
+	for _, body := range []string{"small", "\n  small\n", "\r\n  small\r\n"} {
+		source := `"""` + body + `"""` + strings.Repeat(" ", 256<<10)
+		value, _, err := readBlockString(source, 0)
+		if err != nil || value != "small" {
+			t.Fatalf("got %q, %v", value, err)
+		}
+		if unsafe.StringData(value) == unsafe.StringData(source[strings.Index(source, "small"):]) {
+			t.Fatal("block string still references the source document")
 		}
 	}
 }
