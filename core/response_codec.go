@@ -72,62 +72,17 @@ func (r Response) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON decodes GraphQL envelopes including explicit data:null.
 func (r *Response) UnmarshalJSON(b []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(b, &raw); err != nil {
+	// A missing key leaves the marker untouched. Explicit null replaces it with nil.
+	type missingData struct{}
+	type wireResponse Response
+	decoded := wireResponse{Data: missingData{}}
+	if err := json.Unmarshal(b, &decoded); err != nil {
 		return err
 	}
-
-	if v, ok := raw["data"]; ok {
-		v = bytes.TrimSpace(v)
-		if bytes.Equal(v, []byte("null")) {
-			r.DataNull = true
-			r.Data = nil
-		} else {
-			var decoded any
-			if err := json.Unmarshal(v, &decoded); err != nil {
-				return err
-			}
-			r.Data = decoded
-			r.DataNull = false
-		}
-	} else {
-		r.Data = nil
-		r.DataNull = false
+	decoded.DataNull = decoded.Data == nil
+	if _, missing := decoded.Data.(missingData); missing {
+		decoded.Data = nil
 	}
-
-	if v, ok := raw["errors"]; ok {
-		if err := json.Unmarshal(v, &r.Errors); err != nil {
-			return err
-		}
-	} else {
-		r.Errors = nil
-	}
-
-	if v, ok := raw["incremental"]; ok {
-		if err := json.Unmarshal(v, &r.Incremental); err != nil {
-			return err
-		}
-	} else {
-		r.Incremental = nil
-	}
-
-	if v, ok := raw["hasNext"]; ok {
-		var hn bool
-		if err := json.Unmarshal(v, &hn); err != nil {
-			return err
-		}
-		r.HasNext = &hn
-	} else {
-		r.HasNext = nil
-	}
-
-	if v, ok := raw["extensions"]; ok {
-		if err := json.Unmarshal(v, &r.Extensions); err != nil {
-			return err
-		}
-	} else {
-		r.Extensions = nil
-	}
-
+	*r = Response(decoded)
 	return nil
 }
