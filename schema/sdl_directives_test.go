@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+func TestDescriptionRoundTrip(t *testing.T) {
+	for _, description := range []string{`ends with "`, `ends with \`, `contains """ quotes`, "line one\n  indented\n", "  "} {
+		s, err := exec.ParseSDL(`enum Shade { RED } type Query { color: Shade }`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Query.Description = description
+		s.Query.Fields["color"].Description = description
+		s.Types["Shade"].(*schema.Enum).Values[0].Description = description
+		printed := schema.PrintSDL(s)
+		restored, err := exec.ParseSDL(printed)
+		if err != nil {
+			t.Errorf("description %q: %v\n%s", description, err, printed)
+			continue
+		}
+		for _, got := range []string{restored.Query.Description, restored.Query.Fields["color"].Description, restored.Types["Shade"].(*schema.Enum).Values[0].Description} {
+			if got != description {
+				t.Errorf("description = %q, want %q", got, description)
+			}
+		}
+	}
+}
+
 func TestRoadmapAuditSDLPrinterRoundTrip(t *testing.T) {
 	s, err := exec.ParseSDL(`directive @tag(name: String) repeatable on OBJECT | FIELD_DEFINITION
 type Query @tag(name: "root") { ok: String @tag(name: "field") }`)
