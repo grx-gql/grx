@@ -201,28 +201,35 @@ func coerceIntInput(raw any) (any, error) {
 }
 
 func coerceFloatInput(raw any) (any, error) {
+	// JSON decoding supplies float64. Keep the boxed value on this common path.
+	if v, ok := raw.(float64); ok {
+		if v >= -math.MaxFloat64 && v <= math.MaxFloat64 {
+			return raw, nil
+		}
+		return nil, errNonFiniteFloat
+	}
+	return coerceOtherFloatInput(raw)
+}
+
+func coerceOtherFloatInput(raw any) (any, error) {
 	switch value := raw.(type) {
 	case float32:
 		return widenFloat32(value)
-	case float64:
-		if !isFiniteFloat(value) {
-			return nil, errNonFiniteFloat
-		}
-		return raw, nil
-	case int, int8, int16, int32, int64:
-		return float64(reflect.ValueOf(raw).Int()), nil
 	case uint, uint8, uint16, uint32:
 		return float64(reflect.ValueOf(raw).Uint()), nil
-	default:
-		number := reflect.ValueOf(raw)
-		if number.CanFloat() {
-			return coerceFloatInput(number.Float())
-		}
-		if number.CanInt() {
-			return float64(number.Int()), nil
-		}
-		return nil, fmt.Errorf("expected Float, got %T", raw)
 	}
+	number := reflect.ValueOf(raw)
+	if number.CanInt() {
+		return float64(number.Int()), nil
+	}
+	if number.CanFloat() {
+		v := number.Float()
+		if !isFiniteFloat(v) {
+			return nil, errNonFiniteFloat
+		}
+		return v, nil
+	}
+	return nil, fmt.Errorf("expected Float, got %T", raw)
 }
 
 func coerceIDInput(raw any) (any, error) {
