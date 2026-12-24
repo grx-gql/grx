@@ -312,8 +312,8 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 		return nil, err
 	}
 	sourceValue := reflect.ValueOf(source)
-	if sourceValue.Kind() != reflect.Chan {
-		err := fmt.Errorf("subscription resolver %q must return a channel, got %T", rootField.Name, source)
+	if sourceValue.Kind() != reflect.Chan || sourceValue.Type().ChanDir() == reflect.SendDir {
+		err := fmt.Errorf("subscription resolver %q must return a channel that supports receive operations, got %T", rootField.Name, source)
 		e.notifyError(ctx, err)
 		return nil, err
 	}
