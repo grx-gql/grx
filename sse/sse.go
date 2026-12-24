@@ -1,10 +1,15 @@
 package sse
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/grx-gql/grx/core"
@@ -81,7 +86,7 @@ func (t *Transport) Serve(w http.ResponseWriter, r *http.Request, executor core.
 		defer atomic.AddInt64(&t.active, -1)
 	}
 
-	if err := limitRequestSize(w, r, t.config.MaxRequestBytes); err != nil {
+	if err := limitPostSize(w, r, t.config.MaxRequestBytes); err != nil {
 		core.WriteJSON(w, http.StatusRequestEntityTooLarge, core.Response{Errors: []core.Error{{Message: err.Error()}}})
 		return
 	}
@@ -96,44 +101,58 @@ func (t *Transport) Serve(w http.ResponseWriter, r *http.Request, executor core.
 		return
 	}
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
 
 	header := w.Header()
-	header.Set("Content-Type", "text/event-stream")
-	header.Set("Cache-Control", "no-cache, no-transform")
-	header.Set("Connection", "keep-alive")
-	header.Set("X-Accel-Buffering", "no")
+	// Allocate the four values together. Each slice has its own capacity
+	// so middleware can append to a header without overwriting another.
+	values := [...]string{"text/event-stream", "no-cache, no-transform", "keep-alive", "no"}
+	header["Content-Type"] = values[0:1:1]
+	header["Cache-Control"] = values[1:2:2]
+	header["Connection"] = values[2:3:3]
+	header["X-Accel-Buffering"] = values[3:4:4]
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	controller := http.NewResponseController(w)
+	if err := controller.Flush(); err != nil {
+		return
+	}
 
-	stream, err := executor.Subscribe(r.Context(), core.Request{
+	// Only this handler cancels the child. Listen on the request itself so
+	// subscriptions that never call Done need no extra notification channel.
+	parent := r.Context()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stream, err := executor.Subscribe(ctx, core.Request{
 		Query:         body.Query,
 		OperationName: body.OperationName,
 		Variables:     body.Variables,
 	})
 	if err != nil {
-		writeEvent(w, "next", core.Response{Errors: []core.Error{{Message: err.Error()}}})
+		if err := writeEvent(w, "next", core.Response{Errors: []core.Error{{Message: err.Error()}}}); err != nil {
+			return
+		}
 		writeComplete(w)
-		flusher.Flush()
 		return
 	}
 
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-parent.Done():
 			return
 		case res, open := <-stream:
 			if !open {
 				writeComplete(w)
-				flusher.Flush()
 				return
 			}
-			writeEvent(w, "next", res)
-			flusher.Flush()
+			if err := writeEvent(w, "next", res); err != nil {
+				return
+			}
+			if err := controller.Flush(); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -142,9 +161,18 @@ func readRequest(r *http.Request, config Config) (core.GraphQLBody, error) {
 	if r.Method != http.MethodPost && r.Method != http.MethodGet {
 		return core.GraphQLBody{}, fmt.Errorf("method %s not allowed for SSE", r.Method)
 	}
-	body, err := core.DecodeGraphQLRequest(r)
+	var body core.GraphQLBody
+	var err error
+	if r.Method == http.MethodGet {
+		body, err = streamQuery(r.URL, config.MaxRequestBytes)
+	} else {
+		body, err = streamBody(r)
+	}
 	if err != nil {
 		return body, err
+	}
+	if body.Query == "" {
+		return body, fmt.Errorf("missing GraphQL query")
 	}
 	if err := validateVariableBytes(body.Variables, config.MaxVariableBytes); err != nil {
 		return body, err
@@ -152,23 +180,69 @@ func readRequest(r *http.Request, config Config) (core.GraphQLBody, error) {
 	return body, nil
 }
 
-func limitRequestSize(w http.ResponseWriter, r *http.Request, max int64) error {
-	if max <= 0 {
-		return nil
-	}
-	switch r.Method {
-	case http.MethodPost:
-		if r.ContentLength > max {
-			return fmt.Errorf("request exceeds %d byte limit", max)
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, max)
-	case http.MethodGet:
-		q := r.URL.Query()
+// Use stack storage for ordinary GraphQL parameters. Delegate encoded keys,
+// duplicate keys and malformed pairs to net/url for its first-value semantics.
+// With a byte limit, reuse the same decoded parameters for the size check.
+func streamQuery(u *url.URL, max int64) (core.GraphQLBody, error) {
+	if max > 0 {
+		q := u.Query()
 		size := int64(len(q.Get("query")) + len(q.Get("variables")) + len(q.Get("operationName")))
 		if size > max {
-			return fmt.Errorf("request exceeds %d byte limit", max)
+			return core.GraphQLBody{}, fmt.Errorf("request exceeds %d byte limit", max)
 		}
+		return core.DecodeGraphQLParameters(q)
 	}
+
+	values := make(url.Values, 4)
+	for pair := range strings.SplitSeq(u.RawQuery, "&") {
+		key, raw, _ := strings.Cut(pair, "=")
+		switch key {
+		case "query", "operationName", "variables", "extensions":
+		default:
+			return core.DecodeGraphQLParameters(u.Query())
+		}
+		if values.Has(key) || strings.Contains(raw, ";") {
+			return core.DecodeGraphQLParameters(u.Query())
+		}
+		v, err := url.QueryUnescape(raw)
+		if err != nil {
+			return core.DecodeGraphQLParameters(u.Query())
+		}
+		values[key] = []string{v}
+	}
+	return core.DecodeGraphQLParameters(values)
+}
+
+// A small, known-length subscription can be decoded without a streaming
+// decoder's read buffer. Leave large and chunked requests on the streaming path.
+func streamBody(r *http.Request) (core.GraphQLBody, error) {
+	if r.ContentLength <= 0 || r.ContentLength > 4096 {
+		return core.DecodeGraphQLBody(r)
+	}
+	buf := make([]byte, r.ContentLength)
+	n, err := r.Body.Read(buf)
+	if err != nil && err != io.EOF {
+		return core.GraphQLBody{}, fmt.Errorf("invalid GraphQL JSON body: %w", err)
+	}
+	var body core.GraphQLBody
+	if int64(n) == r.ContentLength && json.Unmarshal(buf, &body) == nil {
+		return body, nil
+	}
+	// Preserve DecodeGraphQLBody's first-value semantics and diagnostics.
+	// Replay a partial read without waiting for the rest of the declared
+	// length if the first JSON value is already complete.
+	replay := &http.Request{Body: io.NopCloser(io.MultiReader(bytes.NewReader(buf[:n]), r.Body))}
+	return core.DecodeGraphQLBody(replay)
+}
+
+func limitPostSize(w http.ResponseWriter, r *http.Request, max int64) error {
+	if max <= 0 || r.Method != http.MethodPost {
+		return nil
+	}
+	if r.ContentLength > max {
+		return fmt.Errorf("request exceeds %d byte limit", max)
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, max)
 	return nil
 }
 
@@ -195,21 +269,49 @@ func validateVariableBytes(variables map[string]any, max int64) error {
 	return nil
 }
 
-func writeEvent(w http.ResponseWriter, event string, payload any) {
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		fmt.Fprintf(w, "event: next\ndata: %s\n\n", `{"errors":[{"message":"failed to encode payload"}]}`)
-		return
-	}
+var eventBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
+func writeEvent(w http.ResponseWriter, event string, payload any) error {
+	// Encode directly into the frame. Encoder supplies the first newline.
+	frame := eventBuffers.Get().(*bytes.Buffer)
+	frame.Reset()
 	if event != "" {
-		fmt.Fprintf(w, "event: %s\n", event)
+		frame.WriteString("event: ")
+		frame.WriteString(event)
+		frame.WriteByte('\n')
 	}
-	for _, line := range strings.Split(string(encoded), "\n") {
-		fmt.Fprintf(w, "data: %s\n", line)
+	frame.WriteString("data: ")
+	if err := json.NewEncoder(frame).Encode(payload); err != nil {
+		frame.Reset()
+		frame.WriteString("event: next\ndata: " + `{"errors":[{"message":"failed to encode payload"}]}` + "\n")
 	}
-	fmt.Fprint(w, "\n")
+	frame.WriteByte('\n')
+	err := writeFrame(w, frame.Bytes())
+	// Do not retain large subscription payloads between requests.
+	if frame.Cap() <= 4096 {
+		eventBuffers.Put(frame)
+	}
+	return err
 }
 
+func writeFrame(w http.ResponseWriter, frame []byte) error {
+	n, err := w.Write(frame)
+	if err != nil {
+		return err
+	}
+	if n != len(frame) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+var completeFrame = []byte("event: complete\ndata: \n\n")
+
 func writeComplete(w http.ResponseWriter) {
-	fmt.Fprint(w, "event: complete\ndata: \n\n")
+	if err := writeFrame(w, completeFrame); err != nil {
+		return
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		return
+	}
 }
