@@ -55,9 +55,9 @@ type variableUse struct {
 }
 
 type variableRef struct {
-	Coerced  bool
 	Name     string
 	Value    any
+	source   *operationVariable
 	HasValue bool
 }
 

@@ -59,6 +59,8 @@ type Scalar struct {
 	TypeName       string
 	Description    string
 	SpecifiedByURL string
+	ParseLiteral   func(Literal) (any, error)
+	ValueToLiteral func(any) (Literal, error)
 	serializeFn    func(any) (any, error)
 	Directives     []AppliedDirective
 	parseFn        func(any) (any, error)

@@ -25,6 +25,10 @@ type ScalarConfig struct {
 	SpecifiedByURL string
 	Parse          func(input any) (any, error)
 	Serialize      func(value any) (any, error)
+	// ParseLiteral optionally handles inline arguments and operation defaults.
+	ParseLiteral func(Literal) (any, error)
+	// ValueToLiteral optionally converts a Go value to a constant for schema defaults.
+	ValueToLiteral func(any) (Literal, error)
 }
 
 // EnumValueConfig registers one GraphQL enum member and its Go value.
@@ -206,7 +210,17 @@ func (b *Builder) registerScalars(configs []ScalarConfig) error {
 			SpecifiedByURL: config.SpecifiedByURL,
 			serializeFn:    config.Serialize,
 			parseFn:        config.Parse,
+			ValueToLiteral: config.ValueToLiteral,
 			inputGoType:    goType,
+		}
+		if parse := config.ParseLiteral; parse != nil {
+			scalar.ParseLiteral = func(input Literal) (any, error) {
+				value, err := parse(input)
+				if err != nil || value == nil {
+					return value, err
+				}
+				return scalar.inputValue(value)
+			}
 		}
 		b.types[config.Name] = scalar
 		b.scalars[goType] = scalar

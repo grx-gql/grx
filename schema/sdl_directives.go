@@ -124,6 +124,10 @@ func formatSDLLiteral(value any, typ Type) (string, bool) {
 		name, ok := value.(string)
 		return name, ok
 	}
+	if scalar, ok := typ.(*Scalar); ok && scalar.ValueToLiteral != nil {
+		return printScalarDefault(scalar, value), true
+	}
+
 	switch value := value.(type) {
 	case []any:
 		var itemType Type
