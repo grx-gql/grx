@@ -235,7 +235,9 @@ func (opts validationOptions) validateField(
 	}
 
 	var errs []validationError
-	errs = append(errs, validateDirectives(s, sel, "FIELD", variables)...)
+	if len(sel.Directives) > 0 {
+		errs = append(errs, validateDirectives(s, sel, "FIELD", variables)...)
+	}
 
 	fieldName := sel.Name
 	if fieldName == "__typename" {
@@ -253,7 +255,9 @@ func (opts validationOptions) validateField(
 			`Cannot query field "%s" on type "%s".`, fieldName, parent.Name()))
 	}
 
-	errs = append(errs, validateArguments(sel, field, parent.Name(), variables)...)
+	if len(sel.Arguments) > 0 || len(field.Args) > 0 {
+		errs = append(errs, validateArguments(sel, field, parent.Name(), variables)...)
+	}
 
 	fieldType := field.Type
 	if isLeafType(fieldType) {
