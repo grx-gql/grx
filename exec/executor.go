@@ -42,6 +42,7 @@ type Executor struct {
 	maxSelectionCount    int
 	maxAliasCount        int
 	maxRootFieldCount    int
+	validation           validationOptions
 	maskInternalErrors   bool
 	clientErrorMessage   string
 	operationAuthorizer  OperationAuthorizer
@@ -169,7 +170,7 @@ func (e *Executor) prepareExecution(ctx context.Context, req core.Request) (cont
 		e.notifyError(ctx, err)
 		return e.shortResponse(ctx, err)
 	}
-	if verrs := ValidateDocument(e.Schema, bundle, doc); len(verrs) > 0 {
+	if verrs := e.validation.validateDocument(e.Schema, bundle); len(verrs) > 0 {
 		res := e.validationFailResponse(ctx, verrs)
 		return ctx, nil, document{}, &res
 	}
@@ -259,7 +260,7 @@ func (e *Executor) Subscribe(ctx context.Context, req core.Request) (responses <
 		e.notifyError(ctx, err)
 		return nil, err
 	}
-	if verrs := ValidateDocument(e.Schema, bundle, doc); len(verrs) > 0 {
+	if verrs := e.validation.validateDocument(e.Schema, bundle); len(verrs) > 0 {
 		return nil, verrs[0]
 	}
 	doc, err = coerceOperationVariables(e.Schema, doc, req.Variables)
