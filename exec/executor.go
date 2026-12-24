@@ -155,12 +155,15 @@ func (e *Executor) enableResolverCache(ctx context.Context, kind operationKind) 
 // root object and selected operation. When a non-nil *core.Response is
 // returned, the caller must return it directly — it represents a request-level failure that ends the operation early.
 func (e *Executor) prepareExecution(ctx context.Context, req core.Request) (context.Context, *schema.Object, document, *core.Response) {
-	ctx, err := e.startRequest(ctx, req)
-	if err != nil {
-		return e.shortResponse(ctx, e.maskError(err, false))
-	}
-	if err := e.notifyParsing(ctx, req); err != nil {
-		return e.shortResponse(ctx, e.maskError(err, false))
+	if len(e.Plugins) != 0 {
+		var err error
+		ctx, err = e.startRequest(ctx, req)
+		if err != nil {
+			return e.shortResponse(ctx, e.maskError(err, false))
+		}
+		if err := e.notifyParsing(ctx, req); err != nil {
+			return e.shortResponse(ctx, e.maskError(err, false))
+		}
 	}
 
 	bundle, err := e.parseBundle(req)
@@ -197,11 +200,13 @@ func (e *Executor) prepareExecution(ctx context.Context, req core.Request) (cont
 		return e.shortResponse(ctx, ErrSubscriptionOperation)
 	}
 
-	if err := e.notifyValidation(ctx, req); err != nil {
-		return e.shortResponse(ctx, err)
-	}
-	if err := e.notifyExecution(ctx, req); err != nil {
-		return e.shortResponse(ctx, err)
+	if len(e.Plugins) != 0 {
+		if err := e.notifyValidation(ctx, req); err != nil {
+			return e.shortResponse(ctx, err)
+		}
+		if err := e.notifyExecution(ctx, req); err != nil {
+			return e.shortResponse(ctx, err)
+		}
 	}
 
 	root, err := e.rootObject(doc.Kind)
@@ -839,6 +844,9 @@ func (e *Executor) validateDocumentSecurity(ctx context.Context, req core.Reques
 		}
 	}
 
+	if e.rateLimiter == nil && e.operationAuthorizer == nil {
+		return nil
+	}
 	operationCtx := OperationContext{
 		Request: req,
 		Kind:    toCoreOperationKind(doc.Kind),
