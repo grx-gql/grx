@@ -289,7 +289,7 @@ func validateArguments(sel selection, field *schema.Field, parentType string, va
 			continue
 		}
 		errs = append(errs, validateVariablePositions(arg.Type, sel.Arguments[argName], arg.DefaultValue, sel.Location, variables)...)
-		errs = append(errs, validateInputValue(arg.Type, sel.Arguments[argName], sel.Location, argName)...)
+		errs = append(errs, validateInputValue(arg.Type, sel.Arguments[argName], sel.Location)...)
 	}
 
 	for _, arg := range field.Args {
@@ -494,7 +494,7 @@ func validateVariableDefinitions(s *schema.Schema, op document) []validationErro
 			continue
 		}
 		if definition := op.VariableDefinitions[name]; definition.HasDefault {
-			errs = append(errs, validateInputValue(variableTypeFromReference(s, typeRef), definition.DefaultValue, definition.Location, name)...)
+			errs = append(errs, validateInputValue(variableTypeFromReference(s, typeRef), definition.DefaultValue, definition.Location)...)
 		}
 	}
 	return errs
@@ -563,7 +563,7 @@ func deferStreamLabels(dirs []directive) []string {
 // validateInputValue checks a literal (non-variable) argument or input value
 // against its expected schema type, covering null-in-non-null, scalar/enum
 // representation, list shape, and input-object field rules.
-func validateInputValue(t schema.Type, value any, loc core.Location, label string) []validationError {
+func validateInputValue(t schema.Type, value any, loc core.Location) []validationError {
 	if _, ok := value.(variableRef); ok {
 		return nil // variable position compatibility is checked separately
 	}
@@ -573,19 +573,19 @@ func validateInputValue(t schema.Type, value any, loc core.Location, label strin
 			return []validationError{newValidationError(loc,
 				`Expected value of type "%s", found null.`, typed.Name())}
 		}
-		return validateInputValue(typed.OfType, value, loc, label)
+		return validateInputValue(typed.OfType, value, loc)
 	case *schema.List:
 		if value == nil {
 			return nil
 		}
 		if list, ok := value.([]any); ok {
 			var errs []validationError
-			for i, item := range list {
-				errs = append(errs, validateInputValue(typed.OfType, item, loc, fmt.Sprintf("%s[%d]", label, i))...)
+			for _, item := range list {
+				errs = append(errs, validateInputValue(typed.OfType, item, loc)...)
 			}
 			return errs
 		}
-		return validateInputValue(typed.OfType, value, loc, label)
+		return validateInputValue(typed.OfType, value, loc)
 	case *schema.InputObject:
 		if value == nil {
 			return nil
@@ -643,7 +643,7 @@ func validateInputObjectValue(io *schema.InputObject, value any, loc core.Locati
 			}
 			continue
 		}
-		errs = append(errs, validateInputValue(field.Type, raw, loc, name)...)
+		errs = append(errs, validateInputValue(field.Type, raw, loc)...)
 	}
 
 	if io.IsOneOf && len(obj) != 1 {
