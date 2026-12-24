@@ -894,8 +894,9 @@ func populateObjectFields(obj *schema.Object, def sdlDef, types map[string]schem
 }
 
 func populateOutputFields(byName map[string]*schema.Field, defs []sdlFieldDef, types map[string]schema.Type) error {
-	fields := make([]schema.Field, len(defs))
-	for index, f := range defs {
+	// A resolver may keep one field alive independently of its siblings.
+	for i := range defs {
+		f := &defs[i]
 		fieldType, err := f.typeRef.resolve(types)
 		if err != nil {
 			return err
@@ -904,11 +905,7 @@ func populateOutputFields(byName map[string]*schema.Field, defs []sdlFieldDef, t
 		if err != nil {
 			return err
 		}
-		schemaField := &fields[index]
-		schemaField.Name = f.name
-		schemaField.Description = f.description
-		schemaField.Type = fieldType
-		schemaField.Args = args
+		schemaField := &schema.Field{Name: f.name, Description: f.description, Type: fieldType, Args: args}
 		if len(f.directives) > 0 {
 			schemaField.Directives = make([]schema.AppliedDirective, len(f.directives))
 		}
