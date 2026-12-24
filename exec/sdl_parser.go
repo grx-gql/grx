@@ -679,9 +679,9 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 			}
 			types[def.name] = s
 		case "type":
-			types[def.name] = &schema.Object{TypeName: def.name, Description: def.description, Fields: map[string]*schema.Field{}}
+			types[def.name] = &schema.Object{TypeName: def.name, Description: def.description, Fields: make(map[string]*schema.Field, len(def.fields))}
 		case "interface":
-			types[def.name] = &schema.Interface{TypeName: def.name, Description: def.description, Fields: map[string]*schema.Field{}}
+			types[def.name] = &schema.Interface{TypeName: def.name, Description: def.description, Fields: make(map[string]*schema.Field, len(def.fields))}
 		case "union":
 			types[def.name] = &schema.Union{TypeName: def.name, Description: def.description, Directives: appliedSDLDirectives(def.directives)}
 		case "enum":
@@ -874,31 +874,8 @@ func buildSchemaFromDefs(defs []sdlDef) (*schema.Schema, error) {
 }
 
 func populateObjectFields(obj *schema.Object, def sdlDef, types map[string]schema.Type) error {
-	for _, f := range def.fields {
-		fieldType, err := f.typeRef.resolve(types)
-		if err != nil {
-			return err
-		}
-		args, err := buildFieldArgs(f.args, types)
-		if err != nil {
-			return err
-		}
-		schemaField := &schema.Field{
-			Name:        f.name,
-			Description: f.description,
-			Type:        fieldType,
-			Args:        args,
-		}
-		for _, d := range f.directives {
-			if d.Name == "deprecated" {
-				schemaField.IsDeprecated = true
-				if r, ok := stringArg(d.Args, "reason"); ok {
-					schemaField.DeprecationReason = &r
-				}
-			}
-			schemaField.Directives = append(schemaField.Directives, schema.AppliedDirective{Name: d.Name, Args: d.Args})
-		}
-		obj.Fields[f.name] = schemaField
+	if err := populateOutputFields(obj.Fields, def.fields, types); err != nil {
+		return err
 	}
 	// Wire up implements.
 	for _, ifaceName := range def.interfaces {
@@ -916,8 +893,10 @@ func populateObjectFields(obj *schema.Object, def sdlDef, types map[string]schem
 	return nil
 }
 
-func populateInterfaceFields(iface *schema.Interface, def sdlDef, types map[string]schema.Type) error {
-	for _, f := range def.fields {
+func populateOutputFields(byName map[string]*schema.Field, defs []sdlFieldDef, types map[string]schema.Type) error {
+	// A resolver may keep one field alive independently of its siblings.
+	for i := range defs {
+		f := &defs[i]
 		fieldType, err := f.typeRef.resolve(types)
 		if err != nil {
 			return err
@@ -926,7 +905,27 @@ func populateInterfaceFields(iface *schema.Interface, def sdlDef, types map[stri
 		if err != nil {
 			return err
 		}
-		iface.Fields[f.name] = &schema.Field{Name: f.name, Description: f.description, Type: fieldType, Args: args, Directives: appliedSDLDirectives(f.directives)}
+		schemaField := &schema.Field{Name: f.name, Description: f.description, Type: fieldType, Args: args}
+		if len(f.directives) > 0 {
+			schemaField.Directives = make([]schema.AppliedDirective, len(f.directives))
+		}
+		for i, d := range f.directives {
+			if d.Name == "deprecated" {
+				schemaField.IsDeprecated = true
+				if r, ok := stringArg(d.Args, "reason"); ok {
+					schemaField.DeprecationReason = &r
+				}
+			}
+			schemaField.Directives[i] = schema.AppliedDirective{Name: d.Name, Args: d.Args}
+		}
+		byName[f.name] = schemaField
+	}
+	return nil
+}
+
+func populateInterfaceFields(iface *schema.Interface, def sdlDef, types map[string]schema.Type) error {
+	if err := populateOutputFields(iface.Fields, def.fields, types); err != nil {
+		return err
 	}
 	// Wire up interface implements interface.
 	for _, ifaceName := range def.interfaces {
