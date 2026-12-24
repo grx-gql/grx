@@ -106,6 +106,50 @@ func TestScalarResultCoercionSerializesBuiltInInt(t *testing.T) {
 	}
 }
 
+type resultLabel string
+type resultFlag bool
+type resultCount int64
+type resultRatio float32
+
+type namedResults struct {
+	Label *resultLabel
+	Flag  resultFlag
+	Count resultCount
+	Ratio []resultRatio
+}
+
+type namedResultsQuery struct{}
+
+func (namedResultsQuery) Values() namedResults {
+	label := resultLabel("ready")
+	return namedResults{Label: &label, Flag: true, Count: 42, Ratio: []resultRatio{1.25}}
+}
+
+func TestExecutorNamedScalarResults(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: namedResultsQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := New(s, nil).Execute(t.Context(), core.Request{Query: `{ values { label flag count ratio } }`})
+	if len(res.Errors) != 0 {
+		t.Fatalf("errors = %#v", res.Errors)
+	}
+	values := responseObject(t, responseObject(t, res.Data)["values"])
+	ratios, ok := values["ratio"].([]any)
+	if values["label"] != "ready" || values["flag"] != true || values["count"] != 42 || !ok || len(ratios) != 1 || ratios[0] != 1.25 {
+		t.Fatalf("values = %#v", values)
+	}
+}
+
+func TestNamedScalarResultConstraints(t *testing.T) {
+	if _, err := coerceBuiltInScalar("Int", resultCount(math.MaxInt32+1)); err == nil || err.Error() != "integer overflow" {
+		t.Fatalf("overflow error = %v", err)
+	}
+	if _, err := coerceBuiltInScalar("Float", resultRatio(math.Inf(1))); err == nil || err.Error() != "Float value must be finite" {
+		t.Fatalf("non-finite error = %v", err)
+	}
+}
+
 type builtinScalarsQuery struct{}
 
 func (builtinScalarsQuery) NullableInt(context.Context) (*int, error) {
