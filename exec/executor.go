@@ -89,9 +89,7 @@ func New(schemaValue *schema.Schema, pluginList []plugins.Plugin, opts ...Execut
 func (e *Executor) Execute(ctx context.Context, req core.Request) (response core.Response) {
 	defer func() {
 		if rec := recover(); rec != nil {
-			err := fmt.Errorf("panic during GraphQL execution: %v", rec)
-			e.notifyError(ctx, err)
-			e.notifyError(ctx, fmt.Errorf("panic stack: %s", string(debug.Stack())))
+			err := e.notifyExecutionPanic(ctx, rec)
 			response = e.failResponse(ctx, e.maskError(err, true))
 		}
 	}()
@@ -442,12 +440,31 @@ func (e *Executor) sharedLexNormalized(source string) ([]token, error) {
 func (e *Executor) sendResponse(ctx context.Context, res core.Response) core.Response {
 	res = core.AttachRequestIDExtension(res, core.RequestIDFromContext(ctx))
 	for _, hook := range e.Plugins {
-		if err := hook.ResponseSend(ctx, res); err != nil {
-			e.notifyError(ctx, err)
+		if err := e.callResponseHook(ctx, hook, &res); err != nil {
 			return e.failResponse(ctx, e.maskError(err, true))
 		}
 	}
 	return res
+}
+
+func (e *Executor) callResponseHook(ctx context.Context, hook plugins.Plugin, res *core.Response) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = e.notifyExecutionPanic(ctx, rec)
+		} else if err != nil {
+			e.notifyError(ctx, err)
+		}
+	}()
+	return hook.ResponseSend(ctx, *res)
+}
+
+func (e *Executor) notifyExecutionPanic(ctx context.Context, rec any) error {
+	err := fmt.Errorf("panic during GraphQL execution: %v", rec)
+	if len(e.Plugins) != 0 {
+		e.notifyError(ctx, err)
+		e.notifyError(ctx, fmt.Errorf("panic stack: %s", debug.Stack()))
+	}
+	return err
 }
 
 func (e *Executor) rootObject(kind operationKind) (*schema.Object, error) {
