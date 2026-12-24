@@ -45,3 +45,20 @@ func BenchmarkPublishWithSubscriber(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSubscribeCanceled(b *testing.B) {
+	bus := New()
+	b.Cleanup(func() { _ = bus.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b.ReportAllocs()
+	for b.Loop() {
+		ch, err := bus.Subscribe(ctx, "topic")
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, open := <-ch; open {
+			b.Fatal("unexpected message")
+		}
+	}
+}

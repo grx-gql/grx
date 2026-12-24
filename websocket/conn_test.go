@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -686,6 +687,46 @@ func TestConnReadMessageProtocolErrors(t *testing.T) {
 			<-done
 		})
 	}
+}
+
+func TestCloseFrameExcludesConcurrentWriters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server := netPipeConn(t)
+		defer client.Close()
+		defer server.Close()
+		go server.SendClose(closeNormal, "")
+
+		var header [2]byte
+		if _, err := io.ReadFull(client, header[:]); err != nil {
+			t.Fatal(err)
+		}
+		if header != [2]byte{0x80 | OpcodeClose, 2} {
+			t.Fatalf("unexpected close header %x", header)
+		}
+		// Hold the writer inside the close frame while another writer queues.
+		if !server.isClosed() {
+			t.Error("close frame reached peer before writes were disabled")
+		}
+		result := make(chan error, 1)
+		go func() { result <- server.WriteText([]byte("late")) }()
+
+		var body [2]byte
+		if _, err := io.ReadFull(client, body[:]); err != nil {
+			t.Fatal(err)
+		}
+		if code := binary.BigEndian.Uint16(body[:]); code != closeNormal {
+			t.Fatalf("unexpected close code %d", code)
+		}
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if err == nil {
+				t.Fatal("text write succeeded after close")
+			}
+		default:
+			t.Fatal("text writer still blocked after close")
+		}
+	})
 }
 
 func netPipeConn(t *testing.T) (net.Conn, *Conn) {
