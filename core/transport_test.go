@@ -55,6 +55,9 @@ func TestDecodeGraphQLRequestBranches(t *testing.T) {
 func TestWriteResponseAndHeaderHelpers(t *testing.T) {
 	rec := httptest.NewRecorder()
 	WriteGraphQLResponse(rec, http.StatusAccepted, MediaTypeGraphQLResponse, map[string]any{"ok": true})
+	if got := rec.Body.String(); got != "{\"ok\":true}\n" {
+		t.Fatalf("unexpected response body %q", got)
+	}
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -87,6 +90,7 @@ func TestWriteResponseAndHeaderHelpers(t *testing.T) {
 
 type failingJSONWriter struct {
 	header http.Header
+	writes int
 }
 
 func (w *failingJSONWriter) Header() http.Header {
@@ -99,9 +103,36 @@ func (w *failingJSONWriter) Header() http.Header {
 func (w *failingJSONWriter) WriteHeader(int) {}
 
 func (w *failingJSONWriter) Write([]byte) (int, error) {
+	w.writes++
 	return 0, errors.New("write failed")
 }
 
 func TestWriteJSONHandlesEncoderError(t *testing.T) {
-	WriteJSON(&failingJSONWriter{}, http.StatusOK, map[string]any{"ok": true})
+	rec := httptest.NewRecorder()
+	WriteJSON(rec, http.StatusOK, map[string]any{"bad": make(chan int)})
+	if rec.Code != http.StatusInternalServerError || rec.Body.String() != "Internal Server Error\n" {
+		t.Fatalf("status = %d, body = %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWriteJSONStopsAfterWriteError(t *testing.T) {
+	w := &failingJSONWriter{}
+	WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if w.writes != 1 {
+		t.Fatalf("attempted %d writes", w.writes)
+	}
+}
+
+type failingPayload struct{}
+
+func (failingPayload) MarshalJSON() ([]byte, error) {
+	return nil, errors.New("sensitive internal detail")
+}
+
+func TestWriteJSONDoesNotExposeMarshalerErrors(t *testing.T) {
+	rec := httptest.NewRecorder()
+	WriteJSON(rec, http.StatusAccepted, failingPayload{})
+	if rec.Code != 500 || rec.Body.String() != "Internal Server Error\n" || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/plain") {
+		t.Fatalf("unexpected encoding error response: %d %q %q", rec.Code, rec.Body.String(), rec.Header())
+	}
 }
