@@ -40,7 +40,7 @@ type tracingState struct {
 	fields map[string]Span
 }
 
-type tracingKey struct{}
+type tracingKey *TracingPlugin
 
 // TracingPlugin emits one span per operation and one span per resolved field
 // using the supplied Tracer. It satisfies both plugins.Plugin and
@@ -60,12 +60,12 @@ func NewTracingPlugin(tracer Tracer) *TracingPlugin {
 func (p *TracingPlugin) RequestStart(ctx context.Context, req core.Request) (context.Context, error) {
 	spanCtx, span := p.tracer.StartOperation(ctx, req.OperationName)
 	state := &tracingState{op: span, fields: make(map[string]Span)}
-	return context.WithValue(spanCtx, tracingKey{}, state), nil
+	return context.WithValue(spanCtx, tracingKey(p), state), nil
 }
 
 // FieldResolveStart opens a field span keyed by response path.
 func (p *TracingPlugin) FieldResolveStart(ctx context.Context, field plugins.FieldContext) error {
-	state, _ := ctx.Value(tracingKey{}).(*tracingState)
+	state, _ := ctx.Value(tracingKey(p)).(*tracingState)
 	if state == nil {
 		return nil
 	}
@@ -78,7 +78,7 @@ func (p *TracingPlugin) FieldResolveStart(ctx context.Context, field plugins.Fie
 
 // FieldResolveEnd closes the matching field span.
 func (p *TracingPlugin) FieldResolveEnd(ctx context.Context, field plugins.FieldContext, err error) {
-	state, _ := ctx.Value(tracingKey{}).(*tracingState)
+	state, _ := ctx.Value(tracingKey(p)).(*tracingState)
 	if state == nil {
 		return
 	}
@@ -94,7 +94,7 @@ func (p *TracingPlugin) FieldResolveEnd(ctx context.Context, field plugins.Field
 
 // Error records the operation-level error used when the operation span ends.
 func (p *TracingPlugin) Error(ctx context.Context, err error) {
-	if state, _ := ctx.Value(tracingKey{}).(*tracingState); state != nil {
+	if state, _ := ctx.Value(tracingKey(p)).(*tracingState); state != nil {
 		state.mu.Lock()
 		state.opErr = err
 		state.mu.Unlock()
@@ -103,7 +103,7 @@ func (p *TracingPlugin) Error(ctx context.Context, err error) {
 
 // ResponseSend ends the operation span.
 func (p *TracingPlugin) ResponseSend(ctx context.Context, _ core.Response) error {
-	if state, _ := ctx.Value(tracingKey{}).(*tracingState); state != nil && state.op != nil {
+	if state, _ := ctx.Value(tracingKey(p)).(*tracingState); state != nil && state.op != nil {
 		state.op.End(state.opErr)
 	}
 	return nil
@@ -133,12 +133,23 @@ type MetricsRecorderFunc func(ctx context.Context, m OperationMetrics)
 // ObserveOperation calls f.
 func (f MetricsRecorderFunc) ObserveOperation(ctx context.Context, m OperationMetrics) { f(ctx, m) }
 
-type metricsState struct {
+// Combine the timing state and its context node in one allocation. Keys
+// are private typed plugin pointers so nested instances stay independent.
+type timingContext struct {
+	context.Context
+	key           any
 	start         time.Time
 	operationName string
 }
 
-type metricsKey struct{}
+func (c *timingContext) Value(key any) any {
+	if key == c.key {
+		return c
+	}
+	return c.Context.Value(key)
+}
+
+type metricsKey *MetricsPlugin
 
 // MetricsPlugin records per-operation latency and error counts via a
 // MetricsRecorder.
@@ -154,12 +165,12 @@ func NewMetricsPlugin(recorder MetricsRecorder) *MetricsPlugin {
 
 // RequestStart stamps the operation start time.
 func (p *MetricsPlugin) RequestStart(ctx context.Context, req core.Request) (context.Context, error) {
-	return context.WithValue(ctx, metricsKey{}, &metricsState{start: time.Now(), operationName: req.OperationName}), nil
+	return &timingContext{Context: ctx, key: metricsKey(p), start: time.Now(), operationName: req.OperationName}, nil
 }
 
 // ResponseSend reports the completed operation's metrics.
 func (p *MetricsPlugin) ResponseSend(ctx context.Context, res core.Response) error {
-	state, _ := ctx.Value(metricsKey{}).(*metricsState)
+	state, _ := ctx.Value(metricsKey(p)).(*timingContext)
 	if state == nil {
 		return nil
 	}
@@ -176,12 +187,7 @@ func (p *MetricsPlugin) ResponseSend(ctx context.Context, res core.Response) err
 // Access logs: one structured line per operation.
 // ---------------------------------------------------------------------------
 
-type accessLogState struct {
-	start         time.Time
-	operationName string
-}
-
-type accessLogKey struct{}
+type accessLogKey *AccessLogPlugin
 
 // AccessLogPlugin emits a structured slog record per completed operation.
 type AccessLogPlugin struct {
@@ -200,12 +206,12 @@ func NewAccessLogPlugin(logger *slog.Logger) *AccessLogPlugin {
 
 // RequestStart stamps the operation start time.
 func (p *AccessLogPlugin) RequestStart(ctx context.Context, req core.Request) (context.Context, error) {
-	return context.WithValue(ctx, accessLogKey{}, &accessLogState{start: time.Now(), operationName: req.OperationName}), nil
+	return &timingContext{Context: ctx, key: accessLogKey(p), start: time.Now(), operationName: req.OperationName}, nil
 }
 
 // ResponseSend logs the access record.
 func (p *AccessLogPlugin) ResponseSend(ctx context.Context, res core.Response) error {
-	state, _ := ctx.Value(accessLogKey{}).(*accessLogState)
+	state, _ := ctx.Value(accessLogKey(p)).(*timingContext)
 	if state == nil {
 		return nil
 	}
