@@ -550,6 +550,70 @@ func TestCoercionAndDirectiveHelpers(t *testing.T) {
 	}
 }
 
+type inputLimit int16
+type inputRate float32
+type numericOptions struct {
+	Limit inputLimit `gql:"limit,default=25"`
+	Rate  inputRate  `gql:"rate,default=0.25"`
+}
+
+type numericInputQuery struct{}
+
+func (numericInputQuery) Scale(args numericOptions) float64 {
+	return float64(args.Limit) * float64(args.Rate)
+}
+
+func (q numericInputQuery) Nested(args struct{ Options numericOptions }) float64 {
+	return q.Scale(args.Options)
+}
+
+func TestNamedNumericDefaultsReachResolver(t *testing.T) {
+	s, err := schema.Build(schema.Config{Query: numericInputQuery{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(s, nil, WithDocumentCache(2))
+	assertScopedVariableResponse(t, e, core.Request{
+		Query: `{ scale rateOnly:scale(limit:8) limitOnly:scale(rate:0.5) nested(options:{}) }`,
+	}, `{"data":{"scale":6.25,"rateOnly":2,"limitOnly":12.5,"nested":6.25}}`)
+	req := core.Request{Query: `query($limit:Int, $rate:Float){scale(limit:$limit,rate:$rate)}`}
+	assertScopedVariableResponse(t, e, req, `{"data":{"scale":6.25}}`)
+	req.Variables = map[string]any{"limit": inputLimit(12), "rate": inputRate(0.5)}
+	assertScopedVariableResponse(t, e, req, `{"data":{"scale":6}}`)
+}
+
+func TestNamedNumericInputLimits(t *testing.T) {
+	type wide int64
+	type ratio float64
+	for _, tc := range []struct {
+		typ         string
+		input, want any
+	}{
+		{"Int", wide(math.MinInt32), math.MinInt32},
+		{"Int", wide(math.MaxInt32), math.MaxInt32},
+		{"Float", inputLimit(-5), float64(-5)},
+		{"Float", ratio(1.125), 1.125},
+	} {
+		if got, err := coerceScalarInput(tc.typ, tc.input); err != nil || got != tc.want {
+			t.Errorf("%s input %T (%v) returned %v, %v", tc.typ, tc.input, tc.input, got, err)
+		}
+	}
+	for _, tc := range []struct {
+		typ   string
+		input any
+	}{
+		{"Int", wide(math.MaxInt32) + 1},
+		{"Int", wide(math.MinInt32) - 1},
+		{"Int", ratio(1.5)},
+		{"Float", inputRate(math.Inf(-1))},
+		{"Float", ratio(math.NaN())},
+	} {
+		if _, err := coerceScalarInput(tc.typ, tc.input); err == nil {
+			t.Errorf("accepted %T (%v) as %s", tc.input, tc.input, tc.typ)
+		}
+	}
+}
+
 func TestCoerceScalarInputBranches(t *testing.T) {
 	cases := []struct {
 		typeName string
