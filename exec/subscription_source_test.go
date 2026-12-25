@@ -127,3 +127,77 @@ func TestSubscriptionMasksSourcePluginErrors(t *testing.T) {
 		t.Fatalf("error=%v", err)
 	}
 }
+
+type cancelSubscriptionHook struct {
+	subscriptionObserver
+	cancel context.CancelFunc
+}
+
+func (p *cancelSubscriptionHook) FieldResolveStart(ctx context.Context, field plugins.FieldContext) error {
+	p.cancel()
+	return p.subscriptionObserver.FieldResolveStart(ctx, field)
+}
+
+func TestSubscriptionSkipsCanceledSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"cancel", canceledSubscriptionContext(t), context.Canceled},
+		{"deadline", expiredSubscriptionContext(t), context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := roadmapSubscriptionSchema(t)
+			called := false
+			s.Subscription.Fields["event"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { called = true; return make(chan string), nil }
+			e := exec.New(s, nil, exec.WithClientErrorMasking("masked"))
+			for _, query := range []string{"subscription { event }", "invalid"} {
+				stream, err := e.Subscribe(tc.ctx, core.Request{Query: query})
+				if !errors.Is(err, tc.want) || stream != nil || called {
+					t.Fatalf("query=%q stream=%v err=%v called=%v", query, stream, err, called)
+				}
+			}
+		})
+	}
+}
+
+func canceledSubscriptionContext(t *testing.T) context.Context {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	return ctx
+}
+
+func expiredSubscriptionContext(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func TestSubscriptionStopsAfterCanceledFieldHook(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := roadmapSubscriptionSchema(t)
+	called := false
+	s.Subscription.Fields["event"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { called = true; return make(chan string), nil }
+	hook := &cancelSubscriptionHook{cancel: cancel}
+	e := exec.New(s, []plugins.Plugin{hook}, exec.WithClientErrorMasking("masked"))
+	stream, err := e.Subscribe(ctx, core.Request{Query: "subscription { event }"})
+	if err != context.Canceled || stream != nil || called || len(hook.ended) != 1 || hook.resolverError != context.Canceled {
+		t.Fatalf("stream=%v err=%v called=%v end=%v", stream, err, called, hook.resolverError)
+	}
+}
+
+func TestSubscriptionStopsAfterCanceledResolver(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := roadmapSubscriptionSchema(t)
+	s.Subscription.Fields["event"].Resolver = func(context.Context, schema.ResolveParams) (any, error) {
+		cancel()
+		return make(chan string), nil
+	}
+	stream, err := exec.New(s, nil).Subscribe(ctx, core.Request{Query: "subscription { event }"})
+	if err != context.Canceled || stream != nil {
+		t.Fatalf("stream=%v err=%v", stream, err)
+	}
+}
