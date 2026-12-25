@@ -10,6 +10,42 @@ Published versions use section titles that match
 headings such as **`### ✨ Added`**, **`### 🐛 Fixed`**, **`### 📚 Documentation`**, … —
 see **`release-please-config.json`**). This file **`CHANGELOG.md`** is the changelog; browse it **[on GitHub](https://github.com/grx-gql/grx/blob/main/CHANGELOG.md)** (the docs site no longer duplicates it).
 
+## [0.10.0](https://github.com/grx-gql/grx/compare/v0.9.3...v0.10.0) (2026-12-25)
+
+
+### ✨ Added
+
+* add opt-in validation suggestion hiding ([#169](https://github.com/grx-gql/grx/issues/169)) ([799c7de](https://github.com/grx-gql/grx/commit/799c7de00da98f4b30d9edfde81ed0e896f4b94e))
+
+
+### 🐛 Fixed
+
+* **core:** encode HTTP responses before committing the status ([#167](https://github.com/grx-gql/grx/issues/167)) ([d06e5dd](https://github.com/grx-gql/grx/commit/d06e5dd1dccb7c7ea3a0f2910d247e93ee4adc02))
+* **deps:** update CORS test compression dependency to v1.20.2 ([#186](https://github.com/grx-gql/grx/issues/186)) ([a418c35](https://github.com/grx-gql/grx/commit/a418c35c42f598603fb48304c1e6bf0a63c4ebe2))
+* **deps:** update CORS test networking dependencies ([#187](https://github.com/grx-gql/grx/issues/187)) ([b24f834](https://github.com/grx-gql/grx/commit/b24f834515b122f9ca315ac50521de032de7dacf))
+* **deps:** update fasthttp in the CORS integration tests ([#188](https://github.com/grx-gql/grx/issues/188)) ([d1b6eaf](https://github.com/grx-gql/grx/commit/d1b6eaf190e9392e815e335e048aaa8ff800cd2d))
+* **exec:** accept named numeric defaults during input coercion ([#189](https://github.com/grx-gql/grx/issues/189)) ([e343078](https://github.com/grx-gql/grx/commit/e3430784eea6be7613346a3d024a303c26638ea5))
+* **exec:** honor explicit SDL operation roots across schema extensions ([#199](https://github.com/grx-gql/grx/issues/199)) ([0a3a7ca](https://github.com/grx-gql/grx/commit/0a3a7ca7a3f841af595dd054580ae0cc563d8ac2))
+* **exec:** preserve deprecated interface fields in SDL metadata ([#200](https://github.com/grx-gql/grx/issues/200)) ([8668bd3](https://github.com/grx-gql/grx/commit/8668bd3ff5a495adf941cc5abfb76d6f9b3e472f))
+* **exec:** stop canceled requests before query preparation ([#179](https://github.com/grx-gql/grx/issues/179)) ([a37e2eb](https://github.com/grx-gql/grx/commit/a37e2eb97dcf309e4943fc7aff718a9242fac7bf))
+* **exec:** stop canceled subscription setup before dispatch ([#177](https://github.com/grx-gql/grx/issues/177)) ([2f183a4](https://github.com/grx-gql/grx/commit/2f183a4e8ecd7e8ed894801dd831fe124a5e5964))
+* **exec:** strip common indentation from short blank block lines ([#195](https://github.com/grx-gql/grx/issues/195)) ([cea965e](https://github.com/grx-gql/grx/commit/cea965e86d087fb9bc5f79fa2aa28a8121301522))
+* **exec:** validate SDL defaults after resolving input types ([#133](https://github.com/grx-gql/grx/issues/133)) ([e1ac759](https://github.com/grx-gql/grx/commit/e1ac7591fb02b5a33fc011e22f9ea27b9fc6c5c7))
+* **observability:** isolate request state per plugin instance ([#245](https://github.com/grx-gql/grx/issues/245)) ([5c20a66](https://github.com/grx-gql/grx/commit/5c20a6681d20d032311efe52536ae19f0a352917))
+* **schema:** validate custom scalar results before binding ([#190](https://github.com/grx-gql/grx/issues/190)) ([1ab88e2](https://github.com/grx-gql/grx/commit/1ab88e2126b3c9e43168c62985d2537e08b15de9))
+* **sse:** stop and cancel subscriptions on stream write failures ([#161](https://github.com/grx-gql/grx/issues/161)) ([d89840e](https://github.com/grx-gql/grx/commit/d89840e67b32b136bdcfb6d9183ea99fd86faf12))
+* **websocket:** bound close reasons without splitting UTF-8 characters ([#207](https://github.com/grx-gql/grx/issues/207)) ([ba7f49a](https://github.com/grx-gql/grx/commit/ba7f49a7c71d5e9d59803ecd0e8c3937e6fb42c5))
+* **websocket:** end the session when a frame write fails ([#213](https://github.com/grx-gql/grx/issues/213)) ([6788629](https://github.com/grx-gql/grx/commit/6788629fb64f933339a88f09485ba6074a1c3ef8))
+* **websocket:** keep the close frame last across concurrent writes ([#217](https://github.com/grx-gql/grx/issues/217)) ([fba4e71](https://github.com/grx-gql/grx/commit/fba4e716b8673e741704c278817e9f84544c7f02))
+* **websocket:** stop dispatching after a subscription closes the session ([#215](https://github.com/grx-gql/grx/issues/215)) ([df0bd8b](https://github.com/grx-gql/grx/commit/df0bd8bb3f33f961fbf7de6d56615309b925e983))
+
+
+### ⚡ Performance
+
+* **exec:** bound escaped string allocations to the current literal ([#196](https://github.com/grx-gql/grx/issues/196)) ([287479a](https://github.com/grx-gql/grx/commit/287479a7fe50d6fc6f66fd88ba4ddb740839dd34))
+* **http:** decode GraphQL batches directly into operation structs ([#165](https://github.com/grx-gql/grx/issues/165)) ([4794f0d](https://github.com/grx-gql/grx/commit/4794f0d5c309258537ed8838f3ef040fab63f02d))
+* **websocket:** eliminate allocations during dispatcher cleanup ([#225](https://github.com/grx-gql/grx/issues/225)) ([269d474](https://github.com/grx-gql/grx/commit/269d474c1d4341f2a84949648cb23502337eac9d))
+
 ## [0.9.3](https://github.com/grx-gql/grx/compare/v0.9.2...v0.9.3) (2026-12-24)
 
 
