@@ -132,7 +132,7 @@ func (d *dispatcher) run(ctx context.Context) {
 			}
 			ackPayload, err := d.invokeOnConnect(ctx, msg.Payload)
 			if err != nil {
-				d.conn.SendClose(wsCloseForbidden, sanitizeReason(err.Error()))
+				d.conn.SendClose(wsCloseForbidden, err.Error())
 				return
 			}
 			if err := d.sendAck(ackPayload); err != nil {
@@ -400,15 +400,4 @@ func (d *dispatcher) sendError(id string, err error) error {
 		return encodeErr
 	}
 	return d.conn.WriteText(encoded)
-}
-
-// sanitizeReason caps the close reason to 123 bytes (RFC 6455 control frame
-// payload limit minus 2 bytes for the close code) so an oversized error
-// from OnConnect cannot blow the frame budget.
-func sanitizeReason(reason string) string {
-	const maxReason = 123
-	if len(reason) <= maxReason {
-		return reason
-	}
-	return reason[:maxReason]
 }

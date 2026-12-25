@@ -483,13 +483,92 @@ func (c *Conn) writeFrameOpts(opcode byte, payload []byte, rsv1 bool) error {
 	return nil
 }
 
+// A control frame carries up to 125 bytes plus its two-byte header.
+var closeFrames = sync.Pool{New: func() any { return new([127]byte) }}
+
+const firstThreeByte = 0xe0
+
+// For three- and four-byte sequences the leading byte limits the second
+// byte. Exclude overlong encodings, surrogates and values above U+10FFFF.
+var utf8SecondByte = func() [0xf5 - firstThreeByte]struct{ min, max byte } {
+	var ranges [0xf5 - firstThreeByte]struct{ min, max byte }
+	for i := range ranges {
+		ranges[i].min, ranges[i].max = 0x80, 0xbf
+	}
+	ranges[0].min = 0xa0
+	ranges[0xed-firstThreeByte].max = 0x9f
+	ranges[0xf0-firstThreeByte].min = 0x90
+	ranges[0xf4-firstThreeByte].max = 0x8f
+	return ranges
+}()
+
+// Leave two payload bytes for the status code. Stop on an invalid sequence
+// or a code point split by the control frame limit.
+func sanitizeReason(reason string) string {
+	reason = reason[:min(123, len(reason))]
+	if len(reason) > 8 && reason[0] < utf8.RuneSelf && utf8.ValidString(reason) {
+		return reason
+	}
+	for i := 0; i < len(reason); {
+		c := reason[i]
+		switch {
+		case c < utf8.RuneSelf:
+			i++
+		case c < firstThreeByte:
+			if c < 0xc2 || i+1 >= len(reason) || reason[i+1]&0xc0 != 0x80 {
+				return reason[:i]
+			}
+			i += 2
+		default:
+			if c > 0xf4 || i+2 >= len(reason) {
+				return reason[:i]
+			}
+			r := utf8SecondByte[c-firstThreeByte]
+			if next := reason[i+1]; next < r.min || next > r.max || reason[i+2]&0xc0 != 0x80 {
+				return reason[:i]
+			}
+			if c < 0xf0 {
+				i += 3
+				continue
+			}
+			if i+3 >= len(reason) || reason[i+3]&0xc0 != 0x80 {
+				return reason[:i]
+			}
+			i += 4
+		}
+	}
+	return reason
+}
+
 // SendClose sends a WebSocket close frame with the given code and reason and
-// marks the connection as closed for further writes.
+// marks the connection as closed for further writes. The reason is limited
+// to a valid UTF-8 prefix of at most 123 bytes.
 func (c *Conn) SendClose(code uint16, reason string) {
-	body := make([]byte, 2+len(reason))
-	binary.BigEndian.PutUint16(body, code)
-	copy(body[2:], reason)
-	_ = c.writeFrame(OpcodeClose, body)
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.isClosed() {
+		return
+	}
+	c.markClosed()
+	if c.writeTimeout > 0 {
+		_ = c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
+		defer c.conn.SetWriteDeadline(time.Time{})
+	}
+
+	// Server control frames are unmasked and always have a two-byte header.
+	// Build header and payload together so closing needs only one write.
+	reason = sanitizeReason(reason)
+	buf := closeFrames.Get().(*[127]byte)
+	frame := buf[:4+len(reason)]
+	frame[0] = 0x80 | OpcodeClose
+	frame[1] = byte(2 + len(reason))
+	binary.BigEndian.PutUint16(frame[2:], code)
+	copy(frame[4:], reason)
+	_, err := c.conn.Write(frame)
+	closeFrames.Put(buf)
+	if err != nil {
+		_ = c.failWrite(err)
+	}
 }
 
 func (c *Conn) markClosed() {
