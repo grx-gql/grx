@@ -3,7 +3,7 @@ module github.com/grx-gql/grx/integration/cors
 go 1.26.10
 
 require (
-	github.com/gin-contrib/cors v1.7.11
+	github.com/gin-contrib/cors v1.7.12
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/gofiber/adaptor/v2 v2.2.1
