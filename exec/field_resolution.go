@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"time"
 
 	"github.com/grx-gql/grx/core"
@@ -133,9 +134,19 @@ func (e *Executor) endResolvedField(ctx context.Context, arena *pathArena, resul
 		return
 	}
 	for _, ender := range e.fieldEnders {
-		ender.FieldResolveEnd(ctx, result.fieldContext, result.resolverError)
+		e.callFieldEnd(ctx, ender, &result.fieldContext, result.resolverError)
 	}
 	if e.apolloTracing {
 		recordApolloFieldTrace(arena, result.fieldContext, result.start, time.Now())
 	}
+}
+
+func (e *Executor) callFieldEnd(ctx context.Context, ender plugins.FieldResolveEnder, field *plugins.FieldContext, resolverErr error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			e.notifyError(ctx, fmt.Errorf("panic stack: %s", debug.Stack()))
+			e.notifyError(ctx, fmt.Errorf("panic in FieldResolveEnd for %s.%s: %v", field.ParentType, field.FieldName, rec))
+		}
+	}()
+	ender.FieldResolveEnd(ctx, *field, resolverErr)
 }
