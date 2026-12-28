@@ -12,7 +12,7 @@ import (
 
 // Keep formatted wrapper names local to the executor. Fields may be shared
 // by several executors and the caller owns the schema.
-func fieldReturnTypes(s *schema.Schema) map[*schema.Field]string {
+func buildFieldReturnTypeNames(s *schema.Schema) map[*schema.Field]string {
 	if s == nil {
 		return nil
 	}
@@ -35,7 +35,7 @@ func fieldReturnTypes(s *schema.Schema) map[*schema.Field]string {
 func (e *Executor) fieldContext(object *schema.Object, field *schema.Field, name string, path []string) plugins.FieldContext {
 	// Named types already store their name. A manually assembled schema may
 	// also contain objects outside the schema type registry.
-	returnType, cached := e.fieldTypes[field]
+	returnType, cached := e.fieldReturnTypeNames[field]
 	if !cached {
 		returnType = field.Type.Name()
 	}
@@ -43,7 +43,7 @@ func (e *Executor) fieldContext(object *schema.Object, field *schema.Field, name
 }
 
 func (e *Executor) notifyFieldError(ctx context.Context, path []string, err error) {
-	for _, handler := range e.fieldErrors {
+	for _, handler := range e.fieldErrorHandlers {
 		handler.FieldResolveError(ctx, path, err)
 	}
 }
@@ -162,7 +162,7 @@ func (e *Executor) endResolvedField(ctx context.Context, arena *pathArena, resul
 		return
 	}
 	// Loaders may finish with an error after the resolver has returned.
-	if result.resolverError != nil && len(e.fieldErrors) != 0 {
+	if result.resolverError != nil && len(e.fieldErrorHandlers) != 0 {
 		path := result.fieldContext.Path
 		if path == nil {
 			path = pathStrings(result.path)

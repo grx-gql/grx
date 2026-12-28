@@ -41,7 +41,7 @@ func (e *Executor) resolveSubscriptionSource(ctx context.Context, root *schema.O
 	var source any
 	if err = ctx.Err(); err == nil {
 		source, err = e.invokeResolver(ctx, nil, field, nil, args)
-		if err != nil && len(e.fieldErrors) != 0 {
+		if err != nil && len(e.fieldErrorHandlers) != 0 {
 			if path == nil {
 				path = []string{selected.responseKey()}
 			}

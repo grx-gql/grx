@@ -61,13 +61,13 @@ func TestFieldMetadataOnDemand(t *testing.T) {
 		return e.prepareSelectedField(t.Context(), e.Schema.Query, nil, selection{Name: "items", Alias: "rows"}, nil, nil)
 	}
 	lazy := New(s, []plugins.Plugin{failures})
-	if got := prepare(lazy); got.fieldContext.Path != nil || !got.start.IsZero() || lazy.fieldTypes != nil {
+	if got := prepare(lazy); got.fieldContext.Path != nil || !got.start.IsZero() || lazy.fieldReturnTypeNames != nil {
 		t.Fatalf("successful field prepared metadata: %+v", got)
 	}
 	mixed := New(s, []plugins.Plugin{failures, fieldObserver{}})
 	got := prepare(mixed)
 	field := s.Query.Fields["items"]
-	if !got.start.IsZero() || got.fieldContext.ReturnType != field.Type.Name() || mixed.fieldTypes[field] != field.Type.Name() || !reflect.DeepEqual(got.fieldContext.Path, []string{"rows"}) {
+	if !got.start.IsZero() || got.fieldContext.ReturnType != field.Type.Name() || mixed.fieldReturnTypeNames[field] != field.Type.Name() || !reflect.DeepEqual(got.fieldContext.Path, []string{"rows"}) {
 		t.Fatalf("observer metadata: %+v", got)
 	}
 	traced := prepare(New(s, []plugins.Plugin{failures}, WithApolloTracing()))
