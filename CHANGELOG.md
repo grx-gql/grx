@@ -10,6 +10,13 @@ Published versions use section titles that match
 headings such as **`### ✨ Added`**, **`### 🐛 Fixed`**, **`### 📚 Documentation`**, … —
 see **`release-please-config.json`**). This file **`CHANGELOG.md`** is the changelog; browse it **[on GitHub](https://github.com/grx-gql/grx/blob/main/CHANGELOG.md)** (the docs site no longer duplicates it).
 
+## [0.10.1](https://github.com/grx-gql/grx/compare/v0.10.0...v0.10.1) (2026-12-28)
+
+
+### ⚡ Performance
+
+* **exec:** reduce field hook overhead and reflection allocations ([#261](https://github.com/grx-gql/grx/issues/261)) ([22b1873](https://github.com/grx-gql/grx/commit/22b1873aeb299507f52613f0f987f553b111f289))
+
 ## [0.10.0](https://github.com/grx-gql/grx/compare/v0.9.3...v0.10.0) (2026-12-25)
 
 
