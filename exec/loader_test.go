@@ -377,7 +377,11 @@ func TestLoaderErrorsPreservePathsAndNullability(t *testing.T) {
 	s := loaderSchema(t, l)
 	user := s.Types["BatchUser"].(*schema.Object)
 	user.Fields["name"].Type = &schema.NonNull{OfType: s.Types["String"]}
-	r := New(s, nil, WithLoaders([]*loader.Loader{l}), WithClientErrorMasking("hidden")).Execute(context.Background(), core.Request{Query: `{ users { name } }`})
+	failures := &fieldFailures{}
+	r := New(s, []plugins.Plugin{failures}, WithLoaders([]*loader.Loader{l}), WithClientErrorMasking("hidden")).Execute(context.Background(), core.Request{Query: `{ users { name } }`})
+	if !reflect.DeepEqual(failures.paths, [][]string{{"users", "1", "name"}}) || failures.errs[0].Error() != "private missing user" {
+		t.Fatalf("paths=%v errors=%v", failures.paths, failures.errs)
+	}
 	if got := roadmapAuditJSON(t, r.Data); got != `{"users":[{"name":"ok"},null,{"name":"ok"}]}` {
 		t.Fatal(got, r.Errors)
 	}

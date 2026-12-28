@@ -10,6 +10,44 @@ import (
 	"github.com/grx-gql/grx/schema"
 )
 
+// Keep formatted wrapper names local to the executor. Fields may be shared
+// by several executors and the caller owns the schema.
+func fieldReturnTypes(s *schema.Schema) map[*schema.Field]string {
+	if s == nil {
+		return nil
+	}
+	names := make(map[*schema.Field]string)
+	for _, typ := range s.Types {
+		object, ok := typ.(*schema.Object)
+		if !ok {
+			continue
+		}
+		for _, field := range object.Fields {
+			switch field.Type.(type) {
+			case *schema.List, *schema.NonNull:
+				names[field] = field.Type.Name()
+			}
+		}
+	}
+	return names
+}
+
+func (e *Executor) fieldContext(object *schema.Object, field *schema.Field, name string, path []string) plugins.FieldContext {
+	// Named types already store their name. A manually assembled schema may
+	// also contain objects outside the schema type registry.
+	returnType, cached := e.fieldTypes[field]
+	if !cached {
+		returnType = field.Type.Name()
+	}
+	return plugins.FieldContext{Path: path, FieldName: name, ParentType: object.Name(), ReturnType: returnType}
+}
+
+func (e *Executor) notifyFieldError(ctx context.Context, path []string, err error) {
+	for _, handler := range e.fieldErrors {
+		handler.FieldResolveError(ctx, path, err)
+	}
+}
+
 type resolvedField struct {
 	key           string
 	field         *schema.Field
@@ -41,11 +79,9 @@ func (e *Executor) prepareSelectedField(ctx context.Context, object *schema.Obje
 
 	fieldPath := extendAppendedPath(arena, path, key)
 
-	traceFields := len(e.fieldEnders) > 0 || e.apolloTracing
-	needFieldContext := len(e.Plugins) > 0 || traceFields
-	needPathStrings := e.fieldAuthorizer != nil || needFieldContext
+	needFieldContext := len(e.fieldStarters) > 0 || e.apolloTracing
 	var pathParts []string
-	if needPathStrings {
+	if e.fieldAuthorizer != nil || needFieldContext {
 		pathParts = pathStrings(fieldPath)
 	}
 
@@ -61,18 +97,11 @@ func (e *Executor) prepareSelectedField(ctx context.Context, object *schema.Obje
 		}
 	}
 
-	// fieldCtx (notably field.Type.Name(), which allocates for wrapped types)
-	// is built only when an observer needs it, keeping the hot path allocation-free.
-	var fieldCtx plugins.FieldContext
+	fieldCtx := plugins.FieldContext{Path: pathParts}
 	if needFieldContext {
-		fieldCtx = plugins.FieldContext{
-			Path:       pathParts,
-			FieldName:  selected.Name,
-			ParentType: object.Name(),
-			ReturnType: field.Type.Name(),
-		}
+		fieldCtx = e.fieldContext(object, field, selected.Name, pathParts)
 	}
-	for _, hook := range e.Plugins {
+	for _, hook := range e.fieldStarters {
 		if err := hook.FieldResolveStart(ctx, fieldCtx); err != nil {
 			e.notifyError(ctx, err)
 			return resolvedField{key: key, errors: []core.Error{newFieldError(e.maskError(err, true).Error(), fieldPath, selected.Location)}, wire: true}
@@ -80,7 +109,7 @@ func (e *Executor) prepareSelectedField(ctx context.Context, object *schema.Obje
 	}
 
 	var fieldStart time.Time
-	if traceFields {
+	if e.apolloTracing {
 		fieldStart = time.Now()
 	}
 
@@ -131,6 +160,14 @@ func (e *Executor) completeResolvedField(ctx context.Context, selected selection
 func (e *Executor) endResolvedField(ctx context.Context, arena *pathArena, result *resolvedField) {
 	if result.field == nil {
 		return
+	}
+	// Loaders may finish with an error after the resolver has returned.
+	if result.resolverError != nil && len(e.fieldErrors) != 0 {
+		path := result.fieldContext.Path
+		if path == nil {
+			path = pathStrings(result.path)
+		}
+		e.notifyFieldError(ctx, path, result.resolverError)
 	}
 	for _, ender := range e.fieldEnders {
 		ender.FieldResolveEnd(ctx, result.fieldContext, result.resolverError)

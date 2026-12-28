@@ -55,7 +55,10 @@ type Executor struct {
 	loaders              []*loader.Loader
 	abstractTypeResolver AbstractTypeResolver
 	apolloTracing        bool
+	fieldStarters        []plugins.Plugin
 	fieldEnders          []plugins.FieldResolveEnder
+	fieldErrors          []plugins.FieldErrorHandler
+	fieldTypes           map[*schema.Field]string
 	documentCache        map[string]documentBundle
 	documentCacheOrder   []string
 	documentCacheLimit   int
@@ -76,9 +79,17 @@ func New(schemaValue *schema.Schema, pluginList []plugins.Plugin, opts ...Execut
 		opt(e)
 	}
 	for _, p := range pluginList {
+		if handler, ok := p.(plugins.FieldErrorHandler); ok {
+			e.fieldErrors = append(e.fieldErrors, handler)
+			continue
+		}
+		e.fieldStarters = append(e.fieldStarters, p)
 		if ender, ok := p.(plugins.FieldResolveEnder); ok {
 			e.fieldEnders = append(e.fieldEnders, ender)
 		}
+	}
+	if len(e.fieldStarters) != 0 || e.apolloTracing {
+		e.fieldTypes = fieldReturnTypes(e.Schema)
 	}
 	return e
 }
