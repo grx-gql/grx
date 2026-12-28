@@ -839,3 +839,44 @@ func anyForKind(kind reflect.Kind) any {
 		return nil
 	}
 }
+
+func TestOutputFieldValuePreservesGoTypes(t *testing.T) {
+	type label string
+	type count int
+	type enabled bool
+	type row struct {
+		Label   label
+		Count   count
+		Enabled enabled
+		Title   string
+		Age     int
+		Active  bool
+		Alias   *string
+	}
+	data := row{"custom", -11, true, "plain", 1024, false, nil}
+	for _, value := range []reflect.Value{reflect.ValueOf(data), reflect.ValueOf(&data).Elem()} {
+		for i := range value.NumField() {
+			field := value.Field(i)
+			if got, want := outputFieldValue(field), field.Interface(); got != want {
+				t.Fatalf("field %d: got %T(%v), want %T(%v)", i, got, got, want, want)
+			}
+		}
+	}
+}
+
+func TestSmallOutputFieldsDoNotAllocate(t *testing.T) {
+	row := &struct {
+		Active bool
+		Count  int
+		Name   string
+	}{true, 42, ""}
+	fields := reflect.ValueOf(row).Elem()
+	allocs := testing.AllocsPerRun(100, func() {
+		if outputFieldValue(fields.Field(0)) != true || outputFieldValue(fields.Field(1)) != 42 || outputFieldValue(fields.Field(2)) != "" {
+			t.Fatal("wrong field values")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("small fields allocated %.0f times", allocs)
+	}
+}
