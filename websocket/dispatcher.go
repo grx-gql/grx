@@ -280,7 +280,9 @@ func (d *dispatcher) startSubscription(msg message) {
 		if subCtx.Err() != nil {
 			return
 		}
-		_ = d.sendNext(msg.ID, response)
+		if err := d.sendNext(subCtx, msg.ID, response); err != nil || subCtx.Err() != nil {
+			return
+		}
 		_ = d.send(message{ID: msg.ID, Type: "complete"})
 	}()
 }
@@ -311,7 +313,7 @@ func (d *dispatcher) runStream(ctx context.Context, id string, body core.GraphQL
 				_ = d.send(message{ID: id, Type: "complete"})
 				return
 			}
-			if err := d.sendNext(id, res); err != nil {
+			if err := d.sendNext(ctx, id, res); err != nil {
 				return
 			}
 		}
@@ -386,9 +388,16 @@ func (d *dispatcher) send(msg message) error {
 	return d.conn.WriteText(encoded)
 }
 
-func (d *dispatcher) sendNext(id string, res core.Response) error {
+func (d *dispatcher) sendNext(ctx context.Context, id string, res core.Response) error {
 	encoded, err := json.Marshal(nextMessage{ID: id, Type: "next", Payload: res})
+	if canceled := ctx.Err(); canceled != nil {
+		return canceled
+	}
 	if err != nil {
+		// Only encoding failures leave the socket ready for a terminal error.
+		if writeErr := d.sendError(id, errors.New("failed to encode payload")); writeErr != nil {
+			return errors.Join(err, writeErr)
+		}
 		return err
 	}
 	return d.conn.WriteText(encoded)

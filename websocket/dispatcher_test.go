@@ -73,10 +73,35 @@ func TestDispatcherSendHelpersReturnWriteErrors(t *testing.T) {
 	if err := d.sendAck(json.RawMessage(`{"ok":true}`)); err == nil {
 		t.Fatal("expected ack write error")
 	}
-	if err := d.sendNext("1", core.Response{Data: map[string]any{"ok": true}}); err == nil {
+	if err := d.sendNext(t.Context(), "1", core.Response{Data: map[string]any{"ok": true}}); err == nil {
 		t.Fatal("expected next write error")
 	}
 	if err := d.sendError("1", errors.New("boom")); err == nil {
 		t.Fatal("expected error write error")
+	}
+}
+
+type cancelDuringEncoding context.CancelFunc
+
+func (cancel cancelDuringEncoding) MarshalJSON() ([]byte, error) {
+	cancel()
+	return nil, errors.New("encoder failed after cancellation")
+}
+
+func TestSendNextEncodingErrors(t *testing.T) {
+	client, server := netPipeConn(t)
+	defer server.Close()
+	client.Close()
+	d := newDispatcher(server, nil, Config{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := d.sendNext(ctx, "canceled", core.Response{Data: cancelDuringEncoding(cancel)})
+	if !errors.Is(err, context.Canceled) || server.isClosed() {
+		t.Fatalf("canceled operation attempted a write or returned the wrong error: %v", err)
+	}
+	err = d.sendNext(t.Context(), "broken", core.Response{Data: make(chan int)})
+	var unsupported *json.UnsupportedTypeError
+	if !errors.As(err, &unsupported) || !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("expected both encoding and write errors, got %v", err)
 	}
 }
