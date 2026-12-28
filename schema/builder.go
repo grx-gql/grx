@@ -783,6 +783,23 @@ func (b *Builder) graphQLType(goType reflect.Type) (Type, error) {
 	}
 }
 
+// Interface copies addressable fields into a new box. Typed reads let Go
+// reuse boxes for booleans, small ints and empty strings. Value sources
+// already have immutable storage. Keep named types intact for serializers.
+func outputFieldValue(v reflect.Value) any {
+	if v.CanAddr() && v.CanInterface() {
+		switch v.Type() {
+		case reflect.TypeFor[bool]():
+			return v.Bool()
+		case reflect.TypeFor[int]():
+			return int(v.Int())
+		case reflect.TypeFor[string]():
+			return v.String()
+		}
+	}
+	return v.Interface()
+}
+
 func (b *Builder) buildObject(goType reflect.Type) (*Object, error) {
 	name := goType.Name()
 	if existing, ok := b.types[name]; ok {
@@ -830,7 +847,7 @@ func (b *Builder) buildObject(goType reflect.Type) (*Object, error) {
 				if !source.IsValid() {
 					return nil, fmt.Errorf("field %q received nil source", fieldName)
 				}
-				return source.Field(fieldIndex).Interface(), nil
+				return outputFieldValue(source.Field(fieldIndex)), nil
 			},
 		}
 		if options.deprecated {

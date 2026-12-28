@@ -40,6 +40,22 @@ type FieldResolveEnder interface {
 	FieldResolveEnd(ctx context.Context, field FieldContext, err error)
 }
 
+// FieldErrorsOnly embeds [Base] for plugins that need a response path only
+// when a resolver fails. Embed this instead of Base and implement
+// [FieldErrorHandler]. Request-level hooks, including Error, still run.
+type FieldErrorsOnly struct{ Base }
+
+func (FieldErrorsOnly) fieldErrorsOnly() {}
+
+// FieldErrorHandler opts into resolver failures instead of FieldResolveStart
+// and FieldResolveEnd. The error is unmasked. Path includes aliases and list
+// indices and may be retained, but must not be modified. Authorization and
+// validation failures are not resolver failures.
+type FieldErrorHandler interface {
+	fieldErrorsOnly()
+	FieldResolveError(ctx context.Context, path []string, err error)
+}
+
 // Plugin is the lifecycle interface a GraphQL observer or extension
 // implements. Hooks are invoked in registration order; returning a
 // non-nil error from any hook (other than RequestStart) aborts the

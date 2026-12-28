@@ -55,7 +55,10 @@ type Executor struct {
 	loaders              []*loader.Loader
 	abstractTypeResolver AbstractTypeResolver
 	apolloTracing        bool
+	fieldStarters        []plugins.Plugin
 	fieldEnders          []plugins.FieldResolveEnder
+	fieldErrorHandlers   []plugins.FieldErrorHandler
+	fieldReturnTypeNames map[*schema.Field]string
 	documentCache        map[string]documentBundle
 	documentCacheOrder   []string
 	documentCacheLimit   int
@@ -76,9 +79,17 @@ func New(schemaValue *schema.Schema, pluginList []plugins.Plugin, opts ...Execut
 		opt(e)
 	}
 	for _, p := range pluginList {
+		if handler, ok := p.(plugins.FieldErrorHandler); ok {
+			e.fieldErrorHandlers = append(e.fieldErrorHandlers, handler)
+			continue
+		}
+		e.fieldStarters = append(e.fieldStarters, p)
 		if ender, ok := p.(plugins.FieldResolveEnder); ok {
 			e.fieldEnders = append(e.fieldEnders, ender)
 		}
+	}
+	if len(e.fieldStarters) != 0 || e.apolloTracing {
+		e.fieldReturnTypeNames = buildFieldReturnTypeNames(e.Schema)
 	}
 	return e
 }
@@ -725,10 +736,51 @@ func (e *Executor) completeObjectValue(ctx context.Context, object *schema.Objec
 	return data, errs
 }
 
+// A value array is a snapshot. Its non-addressable elements can share
+// one box when converted to interfaces, unlike the mutable source slice.
+// Bound the snapshot size so retaining one element retains at most eight.
+func stringBlock(values []string) reflect.Value {
+	switch n := len(values); {
+	case n >= 8:
+		return reflect.ValueOf([8]string(values))
+	case n >= 4:
+		return reflect.ValueOf([4]string(values))
+	case n >= 2:
+		return reflect.ValueOf([2]string(values))
+	default:
+		return reflect.ValueOf([1]string(values))
+	}
+}
+
+func completeStrings(ctx context.Context, values []string, path []any) (any, []core.Error) {
+	items := make([]any, len(values))
+	for i := 0; i < len(values); {
+		block := stringBlock(values[i:])
+		for j := range block.Len() {
+			if err := ctx.Err(); err != nil {
+				return items[:i], []core.Error{newFieldError(err.Error(), path, core.Location{})}
+			}
+			items[i] = block.Index(j).Interface()
+			i++
+		}
+	}
+	return items, nil
+}
+
 func (e *Executor) completeList(ctx context.Context, itemType schema.Type, value any, selections []selection, fragments map[string]*fragmentDef, path []any) (result any, failures []core.Error) {
 	arena := lookupPathArena(ctx)
 	if collector := arenaCollector(arena); collector != nil {
 		defer collector.discardNullList(&result, len(collector.work))
+	}
+
+	if values, ok := value.([]string); ok {
+		leaf := itemType
+		if nn, ok := leaf.(*schema.NonNull); ok {
+			leaf = nn.OfType
+		}
+		if scalar, ok := leaf.(*schema.Scalar); ok && scalar.IsBuiltinString() {
+			return completeStrings(ctx, values, path)
+		}
 	}
 
 	raw := reflect.ValueOf(value)

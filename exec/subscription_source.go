@@ -12,7 +12,7 @@ func (e *Executor) resolveSubscriptionSource(ctx context.Context, root *schema.O
 		return nil, err
 	}
 	var path []string
-	if e.fieldAuthorizer != nil || len(e.Plugins) > 0 {
+	if e.fieldAuthorizer != nil || len(e.fieldStarters) > 0 {
 		path = []string{selected.responseKey()}
 	}
 	if e.fieldAuthorizer != nil {
@@ -24,13 +24,10 @@ func (e *Executor) resolveSubscriptionSource(ctx context.Context, root *schema.O
 		}
 	}
 	var fieldCtx plugins.FieldContext
-	if len(e.Plugins) > 0 {
-		fieldCtx = plugins.FieldContext{
-			ParentType: root.Name(), FieldName: selected.Name,
-			Path: path, ReturnType: field.Type.Name(),
-		}
+	if len(e.fieldStarters) > 0 {
+		fieldCtx = e.fieldContext(root, field, selected.Name, path)
 	}
-	for _, hook := range e.Plugins {
+	for _, hook := range e.fieldStarters {
 		if err := hook.FieldResolveStart(ctx, fieldCtx); err != nil {
 			e.notifyError(ctx, err)
 			return nil, e.maskError(err, true)
@@ -44,6 +41,12 @@ func (e *Executor) resolveSubscriptionSource(ctx context.Context, root *schema.O
 	var source any
 	if err = ctx.Err(); err == nil {
 		source, err = e.invokeResolver(ctx, nil, field, nil, args)
+		if err != nil && len(e.fieldErrorHandlers) != 0 {
+			if path == nil {
+				path = []string{selected.responseKey()}
+			}
+			e.notifyFieldError(ctx, path, err)
+		}
 	}
 	for _, ender := range e.fieldEnders {
 		ender.FieldResolveEnd(ctx, fieldCtx, err)

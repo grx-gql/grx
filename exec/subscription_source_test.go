@@ -67,6 +67,28 @@ func TestRoadmapAuditSubscriptionHonorsFieldLifecycle(t *testing.T) {
 	}
 }
 
+type sourceFailure struct {
+	plugins.FieldErrorsOnly
+	path []string
+	err  error
+}
+
+func (p *sourceFailure) FieldResolveError(_ context.Context, path []string, err error) {
+	p.path, p.err = path, err
+}
+
+func TestSubscriptionSourceErrorOnly(t *testing.T) {
+	s := roadmapSubscriptionSchema(t)
+	raw := errors.New("private")
+	s.Subscription.Fields["event"].Resolver = func(context.Context, schema.ResolveParams) (any, error) { return nil, raw }
+	observer := &sourceFailure{}
+	e := exec.New(s, []plugins.Plugin{observer}, exec.WithClientErrorMasking("masked"))
+	_, err := e.Subscribe(t.Context(), core.Request{Query: `subscription { alias: event }`})
+	if err == nil || err.Error() != "masked" || observer.err != raw || len(observer.path) != 1 || observer.path[0] != "alias" {
+		t.Fatalf("error=%v observer=%+v", err, observer)
+	}
+}
+
 type subscriptionObserver struct {
 	plugins.Base
 	started, ended []plugins.FieldContext

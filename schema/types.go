@@ -112,6 +112,12 @@ func fitsScalarArray(v reflect.Value, target reflect.Type) bool {
 		v.Len() >= target.Len() && v.Type().Elem() == target.Elem()
 }
 
+// IsBuiltinString reports whether the scalar uses the built-in String
+// output rules with no custom serialization.
+func (s *Scalar) IsBuiltinString() bool {
+	return s == stringScalar && s.TypeName == "String"
+}
+
 // Serialize converts a Go scalar value into a GraphQL response value.
 func (s *Scalar) Serialize(value any) (any, error) {
 	if s.serializeFn == nil {
